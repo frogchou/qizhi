@@ -11,6 +11,7 @@ import {
   draftPath,
   trialBlock,
   useRequestId,
+  workspaceBuild,
   type AssemblyDraft,
   type AssemblyRun,
   type Candidate,
@@ -60,10 +61,17 @@ export function SampleReview({
               <li key={c.id}>
                 <strong>{c.requirement}</strong>
                 <span>
+                  {c.source === "candidate" && "候选验收条件 · "}
                   {c.priority === "required" ? "必需" : "参考"} · 自动核验
                   {finding ? " · " + stateName(finding.status) : "尚无结果"}
                 </span>
+                {c.basis && c.basis.trim() !== c.requirement.trim() && (
+                  <small>制定依据 · {c.basis}</small>
+                )}
                 {finding?.reason && <small>{finding.reason}</small>}
+                {finding?.status === "not_applicable" && (
+                  <small>要验证这项条件，请另测一个能触发它的样例。</small>
+                )}
                 {Boolean(finding?.evidenceIds?.length) && (
                   <small>依据 {finding!.evidenceIds!.join("、")}</small>
                 )}
@@ -121,9 +129,7 @@ function releaseBlock(
       action: "edit",
     };
   if (draft.revision !== candidate.revision) {
-    const hasCurrent = draft.candidates.some(
-      (c) => c.revision === draft.revision,
-    );
+    const hasCurrent = workspaceBuild(draft, draft.revision);
     return hasCurrent
       ? {
           message:

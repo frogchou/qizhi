@@ -133,6 +133,9 @@ export async function installAssemblyFixture(page: Page) {
       runs: [] as AssemblyRun[],
     };
     const resources: Record<string, unknown>[] = [resource];
+    const projectFiles: Record<string, string> = {
+      "agent/src/quote.ts": "return amount * rate;",
+    };
     let derived: typeof draft | undefined;
     let removedVersion = false;
     let generationAttempts = 0;
@@ -301,6 +304,42 @@ export async function installAssemblyFixture(page: Page) {
         return { state: body.state };
       }
       if (path === base + "/options") return options;
+      if (path.startsWith(base + "/quote-draft/workspace")) {
+        if (path.endsWith("/read")) {
+          const relative = String(body.path);
+          if (!(relative in projectFiles)) throw Error("项目文件不存在");
+          return { path: relative, content: projectFiles[relative] };
+        }
+        if (path.endsWith("/import")) {
+          if (body.revision !== draft.revision) throw Error("项目已有更新");
+          for (const item of body.files as { path: string; content: string }[])
+            projectFiles["inputs/" + item.path] = item.content;
+          draft.revision++;
+        }
+        return {
+          draftId: draft.id,
+          revision: draft.revision,
+          location: "/state/assembly/drafts/quote-draft",
+          candidateId: candidate.id,
+          importRoots: ["/srv/skills"],
+          files: await Promise.all(
+            Object.entries(projectFiles).map(async ([path, content]) => {
+              const data = new TextEncoder().encode(content);
+              const digest = new Uint8Array(
+                await crypto.subtle.digest("SHA-256", data),
+              );
+              return {
+                path,
+                kind: path.startsWith("inputs/") ? "input" : "source",
+                bytes: data.length,
+                sha256: Array.from(digest, (b) =>
+                  b.toString(16).padStart(2, "0"),
+                ).join(""),
+              };
+            }),
+          ),
+        };
+      }
       if (path === base && args.method === "GET")
         return { items: derived ? [derived, draft] : [draft] };
       if (path === base && args.method === "POST") {
@@ -482,6 +521,29 @@ export async function installAssemblyFixture(page: Page) {
               content: "return amount * rate;",
               previousContent: "return amount;",
             },
+            ...(path.endsWith("/candidates/sealed-one/source")
+              ? [
+                  {
+                    path: "tests/cases.json",
+                    content: JSON.stringify([
+                      {
+                        name: "生效日边界",
+                        required: true,
+                        inputJson: '{"effectiveDate":"2026-05-01"}',
+                        files: [],
+                        replies: [],
+                        expect: [
+                          {
+                            path: "/result/effectiveDate",
+                            operator: "equals",
+                            valueJson: '"2026-05-01"',
+                          },
+                        ],
+                      },
+                    ]),
+                  },
+                ]
+              : []),
           ],
         };
       if (path.endsWith("/runs")) {

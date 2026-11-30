@@ -898,6 +898,96 @@ test("八栋楼读取真实接口，抽屉覆盖河谷并保留导航", async ({
   await expect(page.locator(".knowledge-page")).toBeVisible();
   expect(errors).toEqual([]);
 });
+test("项目工作区导入本机 Skill 并重开资料、源码和生成差异", async ({
+  page,
+}, info) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (entry) => {
+    if (entry.type() === "error") errors.push(entry.text());
+  });
+  const fixture = info.outputPath("image-upload");
+  await mkdir(join(fixture, "references"), { recursive: true });
+  await writeFile(join(fixture, "SKILL.md"), "# 图片上传");
+  await writeFile(join(fixture, "references", "超时.md"), "默认上传超时 30 秒");
+  await writeFile(
+    join(fixture, "credentials.json"),
+    '{"password":"excluded-value"}',
+  );
+  const studio = await openStudio(page);
+  const selector = studio.getByLabel("智能体与版本");
+  await selector.selectOption("quote-draft");
+  await studio.getByLabel("给装配助手的消息").fill("只改图片上传的超时");
+  await studio.getByRole("button", { name: "项目工作区", exact: true }).click();
+  const project = page.getByRole("dialog", { name: "项目工作区", exact: true });
+  await expect(
+    project.getByText("/state/assembly/drafts/quote-draft"),
+  ).toBeVisible();
+  await expect(project.getByText("sealed-one", { exact: true })).toBeVisible();
+  const picked = page.waitForEvent("filechooser");
+  await project.getByRole("button", { name: "导入本机目录" }).click();
+  await (await picked).setFiles(fixture);
+  await expect(project.getByText("已跳过 1 项")).toBeVisible();
+  await project.getByText("已跳过 1 项").click();
+  await expect(project.getByText(/credentials.json ·/)).toBeVisible();
+  const sent = await page.evaluate(
+    () =>
+      window.factoryLiveFixture.calls.find((c) =>
+        c.path?.endsWith("/workspace/import"),
+      )?.body,
+  );
+  expect(sent?.files).toHaveLength(2);
+  expect(sent?.files).toEqual(
+    expect.arrayContaining([
+      { path: "image-upload/SKILL.md", content: "# 图片上传" },
+      {
+        path: "image-upload/references/超时.md",
+        content: "默认上传超时 30 秒",
+      },
+    ]),
+  );
+  await project
+    .getByRole("button", { name: /inputs\/image-upload\/references/ })
+    .click();
+  await expect(
+    project.getByRole("region", { name: "文件预览" }).locator("pre"),
+  ).toHaveText("默认上传超时 30 秒");
+  await project.getByRole("button", { name: /agent\/src\/quote.ts/ }).click();
+  await expect(
+    project.getByRole("region", { name: "文件预览" }).locator("pre"),
+  ).toHaveText("return amount * rate;");
+  await project.getByRole("button", { name: "对比生成源码" }).click();
+  const diff = page.getByRole("dialog", { name: "生成源码与差异" });
+  await expect(diff.getByRole("button", { name: "版本差异" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(diff.getByText(/− return amount;/)).toBeVisible();
+  await diff.getByRole("button", { name: "关闭窗口" }).click();
+  for (const width of [1280, 412]) {
+    await page.setViewportSize({ width, height: 820 });
+    await expect(project).toBeVisible();
+    expect(
+      await project.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+    ).toBe(true);
+    await page.screenshot({
+      path: info.outputPath("project-workspace-" + width + ".png"),
+    });
+  }
+  await project.getByRole("button", { name: "返回装配对话" }).click();
+  await selector.selectOption("");
+  await selector.selectOption("quote-draft");
+  await studio.getByRole("button", { name: "项目工作区", exact: true }).click();
+  await expect(
+    project.getByRole("button", { name: /image-upload\/SKILL.md/ }),
+  ).toBeVisible();
+  await project.getByRole("button", { name: "返回装配对话" }).click();
+  await expect(studio.getByLabel("给装配助手的消息")).toHaveValue(
+    "只改图片上传的超时",
+  );
+  await expect(page.locator("vite-error-overlay")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
 test("导入 Skill 文件夹可核对相对路径，复制新版本保留附件并下载原字节", async ({
   page,
 }, testInfo) => {
@@ -1106,6 +1196,58 @@ test("装配编辑保留手工输入，明确选用建议与多个真实知识�
   );
   expect(errors).toEqual([]);
 });
+test("从助手编辑验收条件，测试仍能查到生成时的原条件", async ({
+  page,
+}, info) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (event) => {
+    if (["warning", "error"].includes(event.type())) errors.push(event.text());
+  });
+  const studio = await openStudio(page);
+  await studio.getByLabel("智能体与版本").selectOption("quote-draft");
+  const assistant = studio.getByRole("region", { name: /装配助手/ });
+  const go = assistant.getByRole("button", { name: "验收条件" });
+  const field = studio.getByRole("textbox", { name: "验收条件（每行一项）" });
+  for (const width of [1280, 412]) {
+    await page.setViewportSize({ width, height: 820 });
+    await go.click();
+    await expect(field).toBeFocused();
+    await expect(field).toBeInViewport();
+    await expect(field).toHaveValue("列出差异");
+  }
+  await field.fill("列出差异\n标注每项差异的来源");
+  const editor = studio.getByRole("region", { name: "草稿验收条件" });
+  await expect(editor.getByRole("list")).toHaveText("列出差异");
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await go.click();
+  await page.screenshot({ path: info.outputPath("draft-acceptance.png") });
+  await studio.getByRole("button", { name: "保存修改" }).click();
+  await expect(editor.getByText("已保存 2 项")).toBeVisible();
+  await studio.getByRole("tab", { name: "智能体测试" }).click();
+  const basis = studio.locator("details").filter({
+    has: page.locator("summary", { hasText: "本次生成的验收依据" }),
+  });
+  await basis.locator("summary").first().click();
+  await expect(basis.getByText("列出差异", { exact: true })).toBeVisible();
+  await expect(basis).not.toContainText("标注每项差异的来源");
+  await basis.getByText("生效日边界", { exact: true }).click();
+  await expect(basis.getByText('"2026-05-01"', { exact: true })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("sealed-acceptance.png") });
+  await studio
+    .getByLabel("生成记录", { exact: true })
+    .selectOption("sealed-older");
+  await expect(basis).not.toHaveAttribute("open", "");
+  await basis.locator("summary").first().click();
+  await expect(
+    basis.getByText("这份生成记录没有可展示的固定用例。", { exact: false }),
+  ).toBeVisible();
+  await basis.getByRole("button", { name: "修改草稿验收条件" }).click();
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("列出差异\n标注每项差异的来源");
+  expect(errors).toEqual([]);
+});
+
 test("测试页自动刷新时只保留一组核对建议，切换生成记录时更新内容", async ({
   page,
 }, testInfo) => {

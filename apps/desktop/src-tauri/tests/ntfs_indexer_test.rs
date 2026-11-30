@@ -9,6 +9,7 @@ use qizhi_desktop_lib::{
     ntfs::{
         DiscoveredEvent, IndexEntry, IndexProgressState, IndexSourcePage, JournalCursor,
         NtfsIndexer, UsnCheckpoint, UsnVolumeSource, VolumeDescriptor, VolumeState,
+        indexer::ReplayStatus,
     },
 };
 
@@ -128,19 +129,50 @@ impl UsnVolumeSource for ScriptedSource {
         &self,
         _: &VolumeDescriptor,
         _: &UsnCheckpoint,
+        _: &str,
         on_page: &mut dyn FnMut(IndexSourcePage) -> Result<(), String>,
-    ) -> Result<(), String> {
-        let mut pages = self
-            .replay_calls
-            .lock()
-            .expect("lock")
-            .pop_front()
-            .unwrap_or_default();
+    ) -> Result<ReplayStatus, String> {
+        let Some(mut pages) = self.replay_calls.lock().expect("lock").pop_front() else {
+            return Ok(ReplayStatus::HistoryLost);
+        };
         while let Some(page) = pages.pop_front() {
             on_page(page)?;
         }
-        Ok(())
+        Ok(ReplayStatus::Complete)
     }
+}
+
+#[test]
+fn trimming_during_replay_requests_rebuild_and_keeps_the_published_checkpoint() {
+    let database = Database::open(std::path::Path::new(":memory:")).unwrap();
+    let journal = JournalCursor {
+        journal_id: "journal-1".into(),
+        first_usn: "1".into(),
+        next_usn: "4".into(),
+        record_major_version: 2,
+    };
+    let source = ScriptedSource {
+        journals: Mutex::new(VecDeque::from(vec![journal; 3])),
+        snapshot: Mutex::new(VecDeque::from([page("4")])),
+        replay_calls: Mutex::new(VecDeque::from([VecDeque::new()])),
+    };
+    let repository = database.ntfs_index();
+    let indexer = NtfsIndexer::new(database.ntfs_index(), source);
+    let built = indexer.bootstrap(volume()).unwrap();
+    let checkpoint = repository.checkpoint_for(built.volume.id).unwrap().unwrap();
+    assert_eq!(
+        indexer.sync(&built.volume).unwrap().state,
+        IndexProgressState::RebuildRequired
+    );
+    assert!(indexer.bootstrap(volume()).is_err());
+    assert_eq!(
+        repository.checkpoint_for(built.volume.id).unwrap(),
+        Some(checkpoint)
+    );
+    let files = repository
+        .list_file_candidates_between(1_793_189_000_000, 1_793_190_000_000)
+        .unwrap();
+    assert_eq!(files.len(), 1);
 }
 
 #[test]

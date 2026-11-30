@@ -29,7 +29,7 @@ impl ProcessLauncher for FakeProcess {
 #[test]
 fn reveals_only_a_persisted_allowed_file_using_an_argument_vector() {
     let database = Database::open(Path::new(":memory:")).expect("database");
-    let directory = tempfile::tempdir().expect("test directory");
+    let directory = tempfile::tempdir_in(std::env::current_dir().unwrap()).expect("test directory");
     let path = directory.path().canonicalize().unwrap().join("brief.docx");
     std::fs::write(&path, b"test").expect("test file");
     database
@@ -69,7 +69,7 @@ fn reveals_only_a_persisted_allowed_file_using_an_argument_vector() {
 #[test]
 fn opens_an_allowed_persisted_file_with_the_system_or_text_editor() {
     let database = Database::open(Path::new(":memory:")).expect("database");
-    let directory = tempfile::tempdir().expect("test directory");
+    let directory = tempfile::tempdir_in(std::env::current_dir().unwrap()).expect("test directory");
     let path = directory
         .path()
         .canonicalize()

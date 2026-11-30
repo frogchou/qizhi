@@ -25,6 +25,12 @@ pub struct IndexSourcePage {
     pub next_usn: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplayStatus {
+    Complete,
+    HistoryLost,
+}
+
 pub trait UsnVolumeSource {
     fn current_journal(&self, volume: &VolumeDescriptor) -> Result<JournalCursor, String>;
     fn visit_snapshot_pages(
@@ -36,8 +42,9 @@ pub trait UsnVolumeSource {
         &self,
         volume: &VolumeDescriptor,
         checkpoint: &UsnCheckpoint,
+        required_from: &str,
         on_page: &mut dyn FnMut(IndexSourcePage) -> Result<(), String>,
-    ) -> Result<(), String>;
+    ) -> Result<ReplayStatus, String>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,14 +137,25 @@ impl<S: UsnVolumeSource> NtfsIndexer<S> {
             record_major_version: journal.record_major_version,
             last_successful_sync_at_utc_ms: Utc::now().timestamp_millis(),
         };
-        self.source
-            .visit_replay_pages(&descriptor, &history_checkpoint, &mut |page| {
-                processed_records += page.entries.len();
-                next_usn = page.next_usn.clone();
-                self.stage_source_page(&volume, &build_id, &journal, page)
-                    .map_err(|error| error.to_string())
-            })
+        let replay = self
+            .source
+            .visit_replay_pages(
+                &descriptor,
+                &history_checkpoint,
+                &journal.next_usn,
+                &mut |page| {
+                    processed_records += page.entries.len();
+                    next_usn = page.next_usn.clone();
+                    self.stage_source_page(&volume, &build_id, &journal, page)
+                        .map_err(|error| error.to_string())
+                },
+            )
             .map_err(IndexerError::Source)?;
+        if replay == ReplayStatus::HistoryLost {
+            return Err(IndexerError::Source(
+                "建立索引期间 USN 日志已轮换，请重新刷新。".to_owned(),
+            ));
+        }
         if processed_records == 0 {
             self.stage_source_page(
                 &volume,
@@ -185,13 +203,22 @@ impl<S: UsnVolumeSource> NtfsIndexer<S> {
             None,
         )?;
         let mut changed_records = 0;
-        self.source
-            .visit_replay_pages(&volume.descriptor, &checkpoint, &mut |page| {
-                changed_records += page.entries.len();
-                self.apply_source_page(volume, &journal, page)
-                    .map_err(|error| error.to_string())
-            })
+        let replay = self
+            .source
+            .visit_replay_pages(
+                &volume.descriptor,
+                &checkpoint,
+                &checkpoint.next_usn,
+                &mut |page| {
+                    changed_records += page.entries.len();
+                    self.apply_source_page(volume, &journal, page)
+                        .map_err(|error| error.to_string())
+                },
+            )
             .map_err(IndexerError::Source)?;
+        if replay == ReplayStatus::HistoryLost {
+            return self.require_rebuild(volume, "同步期间 Windows USN 日志已被裁剪");
+        }
         self.repository.set_volume_state(
             volume.id,
             VolumeState::Ready,

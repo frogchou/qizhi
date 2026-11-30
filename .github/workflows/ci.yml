@@ -3,9 +3,34 @@ name: verify
 on:
   push:
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/checkout@v5
+      - id: release
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          version=$(jq -er .version apps/desktop/src-tauri/tauri.conf.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          [[ -f "docs/releases/$tag.md" ]] || exit 0
+          published_commit=$(git ls-remote --refs origin "refs/tags/$tag" | cut -f1)
+          if [[ -z "$published_commit" || "$published_commit" == "$GITHUB_SHA" ]]; then
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          fi
+
   verify:
+    needs: version
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -27,8 +52,32 @@ jobs:
       - run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
       - run: pnpm --filter @qizhi/desktop exec playwright install chromium
       - run: pnpm --filter @qizhi/desktop e2e
+      - if: needs.version.outputs.tag != ''
+        name: Build Windows x64 installer
+        run: pnpm --filter @qizhi/desktop tauri build --ci --bundles nsis
+      - if: needs.version.outputs.tag != ''
+        name: Collect Windows installer
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          $packages = @(Get-ChildItem apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe -File)
+          if ($packages.Count -ne 1 -or $packages[0].Length -eq 0) {
+            throw "Expected one nonempty NSIS installer"
+          }
+          New-Item -ItemType Directory -Path dist-release | Out-Null
+          $version = $env:RELEASE_TAG.Substring(1)
+          Copy-Item -LiteralPath $packages[0].FullName -Destination "dist-release/qizhi_${version}_x64-setup.exe"
+      - if: needs.version.outputs.tag != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-installer
+          path: dist-release/*.exe
+          if-no-files-found: error
+          overwrite: true
 
   verify-macos:
+    needs: version
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
@@ -50,6 +99,90 @@ jobs:
       - run: cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
       - run: pnpm --filter @qizhi/desktop exec playwright install chromium
       - run: pnpm --filter @qizhi/desktop e2e
-      - run: pnpm --filter @qizhi/desktop tauri build --ci --debug
+      - if: needs.version.outputs.tag == ''
+        run: pnpm --filter @qizhi/desktop tauri build --ci --debug
         env:
           APPLE_SIGNING_IDENTITY: "-"
+      - if: needs.version.outputs.tag != ''
+        name: Build macOS Apple Silicon disk image
+        run: pnpm --filter @qizhi/desktop tauri build --ci --bundles dmg
+        env:
+          APPLE_SIGNING_IDENTITY: "-"
+      - if: needs.version.outputs.tag != ''
+        name: Mount and verify macOS installer
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          shopt -s nullglob
+          images=(apps/desktop/src-tauri/target/release/bundle/dmg/*.dmg)
+          [[ ${#images[@]} == 1 && -s "${images[0]}" ]]
+          hdiutil verify "${images[0]}"
+          mountpoint=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$mountpoint" "${images[0]}"
+          trap 'hdiutil detach "$mountpoint"' EXIT
+          apps=("$mountpoint"/*.app)
+          [[ ${#apps[@]} == 1 ]]
+          app="${apps[0]}"
+          plist="$app/Contents/Info.plist"
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")
+          [[ "v$version" == "$RELEASE_TAG" ]]
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")
+          lipo "$app/Contents/MacOS/$executable" -verify_arch arm64
+          codesign --verify --deep --strict "$app"
+          mkdir dist-release
+          cp "${images[0]}" "dist-release/qizhi_${version}_aarch64.dmg"
+      - if: needs.version.outputs.tag != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-installer
+          path: dist-release/*.dmg
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: [version, verify, verify-macos]
+    if: needs.version.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ needs.version.outputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: '*-installer'
+          path: dist-release
+          merge-multiple: true
+      - name: Publish both installers for the tested commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          version=${RELEASE_TAG#v}
+          windows="dist-release/qizhi_${version}_x64-setup.exe"
+          macos="dist-release/qizhi_${version}_aarch64.dmg"
+          [[ -s "$windows" && -s "$macos" ]]
+          main_sha=$(git ls-remote --refs origin refs/heads/main | cut -f1)
+          if [[ "$main_sha" != "$GITHUB_SHA" ]]; then
+            echo "A newer main commit will handle this release."
+            exit 0
+          fi
+          tag_sha=$(git ls-remote --refs origin "refs/tags/$RELEASE_TAG" | cut -f1)
+          [[ -z "$tag_sha" || "$tag_sha" == "$GITHUB_SHA" ]]
+          if draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft); then
+            if [[ "$draft" == false ]]; then
+              gh release view "$RELEASE_TAG" --json assets |
+                jq -e --arg win "${windows##*/}" --arg mac "${macos##*/}" \
+                  '([.assets[] | select(.state == "uploaded" and .size > 0) | .name] | sort) == ([$win, $mac] | sort)'
+              exit 0
+            fi
+          else
+            gh release create "$RELEASE_TAG" --draft --target "$GITHUB_SHA" \
+              --title "栖知 $RELEASE_TAG" --notes-file "docs/releases/$RELEASE_TAG.md"
+          fi
+          gh release upload "$RELEASE_TAG" "$windows" "$macos" --clobber
+          gh release edit "$RELEASE_TAG" --target "$GITHUB_SHA" --draft=false --latest

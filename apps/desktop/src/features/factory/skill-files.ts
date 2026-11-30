@@ -35,7 +35,7 @@ export async function verifiedBytes(file: SkillFile) {
   }
   return data;
 }
-function hasControls(s: string, allowWhitespace = false) {
+export function hasControls(s: string, allowWhitespace = false) {
   return Array.from(s).some((c) => {
     const n = c.charCodeAt(0);
     return (
@@ -43,6 +43,26 @@ function hasControls(s: string, allowWhitespace = false) {
       (n >= 127 && n <= 159)
     );
   });
+}
+export function validRelativeFilePath(path: string, maxNameBytes = 255) {
+  return (
+    path.length <= 512 &&
+    path
+      .split("/")
+      .every(
+        (part) =>
+          part &&
+          part !== "." &&
+          part !== ".." &&
+          !/[. ]$/.test(part) &&
+          !/[<>:"\\|?*]/.test(part) &&
+          !hasControls(part) &&
+          encoder.encode(part).length <= maxNameBytes &&
+          !/^(con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9¹²³])(?:\.|$)/i.test(
+            part,
+          ),
+      )
+  );
 }
 export function filePreview(data: Uint8Array) {
   if (!data.length) return "空文件";
@@ -71,22 +91,8 @@ export function checkSkillFiles(files: { path: string; size: number }[]) {
   const directories = new Map<string, string>();
   for (const { path } of files) {
     const parts = path.split("/");
-    const invalid =
-      path.length > 512 ||
-      parts.some(
-        (part) =>
-          !part ||
-          part === "." ||
-          part === ".." ||
-          /[. ]$/.test(part) ||
-          /[<>:"\\|?*]/.test(part) ||
-          hasControls(part) ||
-          encoder.encode(part).length > 255 ||
-          /^(con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9¹²³])(?:\.|$)/i.test(
-            part,
-          ),
-      );
-    if (invalid) throw Error("请选择有效的相对文件路径。当前路径为 " + path);
+    if (!validRelativeFilePath(path))
+      throw Error("请选择有效的相对文件路径。当前路径为 " + path);
     const key = path.normalize("NFC").toLowerCase();
     if (paths.has(key) || directories.has(key))
       throw Error("文件路径重复或与 Skill 正文重名。当前路径为 " + path);

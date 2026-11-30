@@ -3,6 +3,7 @@ import { ControlIcon } from "./ControlIcon";
 import { BrandLogo } from "./BrandLogo";
 import { getVersion } from "@tauri-apps/api/app";
 import { useEffect, useState } from "react";
+import { version as packageVersion } from "../../package.json";
 
 export type AppRoute =
   | "today"
@@ -73,7 +74,7 @@ export function AppSidebar({
   showFileSearch?: boolean;
 }) {
   const basket = useMaterialBasket();
-  const [version, setVersion] = useState("0.1.9");
+  const [version, setVersion] = useState(packageVersion);
   useEffect(() => {
     void getVersion()
       .then((runtimeVersion) => {

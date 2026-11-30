@@ -73,6 +73,11 @@ function blockOptimization(
     return "当前组装有未保存的修改。请返回智能体组装，保存后重新生成并测试。";
   if (candidate.revision !== draft.revision)
     return "组装内容在此次生成后已有修改，请用当前配置生成并测试后再优化。";
+  if (
+    draft.workspaceCandidateId !== undefined &&
+    draft.workspaceCandidateId !== candidate.id
+  )
+    return "当前草稿采用了另一次生成的代码，请从当前候选的测试记录发起优化。";
 }
 
 export function TrialOptimization({

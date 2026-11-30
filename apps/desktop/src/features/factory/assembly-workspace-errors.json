@@ -1,0 +1,5 @@
+{
+  "assembly_workspace_invalid": "项目文件或目录不符合要求，请核对允许目录、文件格式和大小。",
+  "assembly_workspace_conflict": "项目已有更新或文件路径冲突，请刷新项目文件并核对后重试。",
+  "assembly_workspace_not_found": "中台未找到这个项目或文件，请刷新项目文件后重新选择。"
+}

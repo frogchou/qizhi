@@ -74,11 +74,11 @@ function detail(): TaskDetail {
     activities: [],
   };
 }
-function show(value: TaskDetail) {
+function show(value: TaskDetail, tab: "delivery" | "quality" = "delivery") {
   return render(
     <FactoryTaskDetail
       detail={value}
-      tab="delivery"
+      tab={tab}
       onTab={() => undefined}
       onAgent={() => undefined}
       onChange={() => undefined}
@@ -106,6 +106,33 @@ afterEach(() => {
 });
 
 describe("factory delivery", () => {
+  it.each(["met", "missing"])(
+    "keeps an untriggered condition out of the supplement decision alongside a %s finding",
+    (otherStatus) => {
+      const value = detail();
+      value.task.state = "awaiting_review";
+      value.acceptanceRounds = [
+        {
+          ...round("round-1", 1, 1, ""),
+          criteria: [
+            { id: "C1", requirement: "打印时附带印章" },
+            { id: "R1", requirement: "交付文字" },
+          ],
+          assessment: {
+            items: [
+              { id: "C1", status: "not_applicable", reason: "本样例仅需文字" },
+              { id: "R1", status: otherStatus, reason: "已核对交付" },
+            ],
+          },
+        },
+      ];
+      show(value, "quality");
+      expect(screen.getByText("本次样例未触发")).toBeVisible();
+      expect(Boolean(screen.queryByRole("button", { name: "继续补查" }))).toBe(
+        otherStatus === "missing",
+      );
+    },
+  );
   it("offers PNG preview and original download and reports human acceptance with outstanding automated findings", () => {
     const value = detail();
     value.artifacts = [
