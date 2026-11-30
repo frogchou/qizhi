@@ -72,6 +72,7 @@ test("提交需求后跟随同一工单并自动交付", async ({ page }) => {
 });
 
 test("园区总览按工单驱动交通、设备与悬浮详情", async ({ page }) => {
+  await page.clock.install();
   await page.goto("/");
   await page.getByRole("checkbox", { name: "模拟来单" }).uncheck();
   await expect(page.locator(".fc-inspector")).toBeHidden();
@@ -99,7 +100,7 @@ test("园区总览按工单驱动交通、设备与悬浮详情", async ({ page 
   await expect(page.getByRole("tooltip")).toContainText("4 个模拟知识库");
   await page.locator('[data-area="line"]').hover();
   await expect(page.getByRole("tooltip")).toContainText("栖知产品介绍 PPT");
-  await page.clock.install();
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.getByRole("button", { name: "继续模拟" }).click();
   await page.clock.runFor(34000);
   await expect(display).toHaveAttribute("data-loaded", "false");
