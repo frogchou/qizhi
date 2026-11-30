@@ -409,7 +409,7 @@ mod tests {
         let version_conflict = operation_failure("/v1/factory/agents/alpha/versions/1.0.0/delete", StatusCode::CONFLICT,
             &serde_json::json!({"code":"agent_version_in_use","taskIds":["task-running","private task"],"debug":private})).unwrap();
         assert!(version_conflict.contains("task-running") && !version_conflict.contains("private"));
-        let found = |path, status, code: &str, message: &str| {
+        let found = |path: &str, status, code: &str, message: &str| {
             operation_failure(
                 path,
                 status,
