@@ -153,8 +153,15 @@ export type AssemblyRun = {
     required: boolean;
     passed: boolean;
     message?: string;
+    diagnostic?: string;
   }[];
-  criteria?: { id: string; priority: string; requirement: string }[];
+  criteria?: {
+    id: string;
+    priority: string;
+    requirement: string;
+    basis?: string;
+    source?: string;
+  }[];
   findings?: {
     id: string;
     status: string;
@@ -188,6 +195,7 @@ export type AssemblyOperation = {
   optimizationSource?: OptimizationSource | null;
 };
 export type AssemblyDraft = DraftSummary & {
+  workspaceCandidateId?: string | null;
   baseRelease?: { agentId: string; version: string } | null;
   deletedAt?: string | null;
   messages: {
@@ -256,6 +264,19 @@ export function generationOptions(candidates: Candidate[]) {
     candidate,
     label: counts.get(label)! > 1 ? label + " · " + candidate.id : label,
   }));
+}
+export function workspaceBuild(draft: AssemblyDraft | null, revision?: number) {
+  if (!draft) return undefined;
+  const candidates =
+    revision === undefined
+      ? draft.candidates
+      : draft.candidates.filter((c) => c.revision === revision);
+  if (draft.workspaceCandidateId !== undefined)
+    return candidates.find(
+      (candidate) => candidate.id === draft.workspaceCandidateId,
+    );
+  // Older control planes expose only the generation history.
+  return generationOptions(candidates)[0]?.candidate;
 }
 export type CandidateSource = {
   files: { path: string; content: string; previousContent?: string | null }[];

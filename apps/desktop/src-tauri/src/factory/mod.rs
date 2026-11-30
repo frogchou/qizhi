@@ -65,10 +65,25 @@ fn public_status(status: StatusCode) -> Result<(), String> {
 // Only map known operator-facing conditions; a control plane or proxy can return
 // stack traces, internal paths or credentials in any other field.
 fn operation_failure(path: &str, status: StatusCode, payload: &Value) -> Option<String> {
-    if !matches!(status.as_u16(), 400 | 403 | 409 | 422 | 503) {
+    let workspace = path.starts_with("/v1/factory/assemblies/")
+        && path
+            .rsplit_once("/workspace")
+            .is_some_and(|(_, tail)| matches!(tail, "" | "/read" | "/import"));
+    if !matches!(status.as_u16(), 400 | 403 | 409 | 422 | 503)
+        && !(workspace && matches!(status.as_u16(), 404 | 413))
+    {
         return None;
     }
     let code = payload.get("code").and_then(Value::as_str).unwrap_or("");
+    if workspace {
+        let reasons: Value = serde_json::from_str(include_str!(
+            "../../../src/features/factory/assembly-workspace-errors.json"
+        ))
+        .ok()?;
+        if let Some(reason) = reasons.get(code).and_then(Value::as_str) {
+            return Some(format!("{reason}（HTTP {}）", status.as_u16()));
+        }
+    }
     let legacy = payload.get("message").and_then(Value::as_str).unwrap_or("");
     if path.starts_with("/v1/factory/assemblies")
         || path.starts_with("/v1/factory/assembly-resources")
@@ -223,8 +238,8 @@ async fn json_request(
     let mut response = request.send().await.map_err(transport_error)?;
     let status = response.status();
     if let Err(fallback) = public_status(status) {
-        if (method == Method::POST || path.ends_with("/upgrade"))
-            && matches!(status.as_u16(), 400 | 403 | 409 | 422 | 503)
+        if (method == Method::POST || path.ends_with("/upgrade") || path.ends_with("/workspace"))
+            && matches!(status.as_u16(), 400 | 403 | 404 | 409 | 413 | 422 | 503)
             && (path.ends_with("/delete")
                 || path.ends_with("/stop")
                 || path.starts_with("/v1/factory/assemblies")
@@ -402,6 +417,31 @@ mod tests {
             )
         };
         let active = found(delete, StatusCode::CONFLICT, "agent_in_use", private).unwrap();
+        let project = "/v1/factory/assemblies/draft/workspace";
+        for (suffix, status, code, expected) in [
+            (
+                "",
+                StatusCode::NOT_FOUND,
+                "assembly_workspace_not_found",
+                "未找到",
+            ),
+            (
+                "/import",
+                StatusCode::CONFLICT,
+                "assembly_workspace_conflict",
+                "项目已有更新",
+            ),
+            (
+                "/import",
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "assembly_workspace_invalid",
+                "文件或目录",
+            ),
+        ] {
+            let message = found(&format!("{project}{suffix}"), status, code, private).unwrap();
+            assert!(message.contains(expected) && !message.contains(private));
+        }
+        assert!(found(project, StatusCode::NOT_FOUND, "private", private).is_none());
         assert!(active.contains("未结束的工单") && !active.contains(private));
         assert!(
             found(delete, StatusCode::FORBIDDEN, "agent_protected", private)

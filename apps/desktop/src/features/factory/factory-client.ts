@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import assemblyErrors from "./assembly-errors.json";
+import workspaceErrors from "./assembly-workspace-errors.json";
 import { useEffect, useSyncExternalStore } from "react";
 import {
   factoryOrigin,
@@ -173,11 +174,15 @@ async function operationFailure(
     path.startsWith("/v1/factory/assembly-resources") ||
     path === "/v1/factory/releases" ||
     path.endsWith("/upgrade");
+  const workspace = assembly && /\/workspace(?:\/(?:read|import))?$/.test(path);
   const { status } = response;
   const limit = 16 * 1024;
   if (
     (!deletion && !stop && !review && !assembly) ||
-    ![400, 403, 409, 422, 503].includes(status) ||
+    !(
+      [400, 403, 409, 422, 503].includes(status) ||
+      (workspace && [404, 413].includes(status))
+    ) ||
     Number(response.headers.get("content-length")) > limit
   )
     return;
@@ -199,6 +204,11 @@ async function operationFailure(
     }
     const payload = JSON.parse(text + decoder.decode());
     if (assembly) {
+      if (
+        workspace &&
+        Object.prototype.hasOwnProperty.call(workspaceErrors, payload?.code)
+      )
+        return workspaceErrors[payload.code as keyof typeof workspaceErrors];
       if (
         status === 409 &&
         payload?.code === "assembly_version_too_low" &&
@@ -280,7 +290,9 @@ async function httpError(
 ): Promise<Error> {
   const status = response.status;
   const reason =
-    method === "POST" || path.endsWith("/upgrade")
+    method === "POST" ||
+    path.endsWith("/upgrade") ||
+    path.endsWith("/workspace")
       ? await operationFailure(path, response)
       : undefined;
   let message: string;

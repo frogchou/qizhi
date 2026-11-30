@@ -442,6 +442,7 @@ const states: Record<string, string> = {
   passed: "通过",
   failed_quality: "未通过",
   uncertain: "待核实",
+  not_applicable: "本次样例未触发",
   unrecorded: "尚无评估",
   met: "已满足",
   missing: "缺项",

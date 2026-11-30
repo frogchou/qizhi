@@ -30,6 +30,7 @@ export type FactoryWritePath =
   | `${Assembly}/${string}/${"save" | "suggest" | "generate" | "delete" | "runs" | "publish"}`
   | `${Assembly}/${string}/operations/${string}/stop`
   | `${Assembly}/${string}/runs/${string}/${"accept" | "optimize"}`
+  | `${Assembly}/${string}/workspace/${"read" | "import"}`
   | `${Resources}/${"mcp" | "skill"}/${string}/${string}/state`
   | "/v1/tasks"
   | "/v1/factory/releases"
@@ -119,12 +120,14 @@ export function validFactoryRoute(
     if (method === "GET")
       return (
         length === 3 ||
+        (length === 4 && c === "workspace") ||
         (length === 6 &&
           c === "candidates" &&
           safeFactoryId(d) &&
           e === "source")
       );
     return (
+      (length === 5 && c === "workspace" && (d === "read" || d === "import")) ||
       (length === 4 &&
         ["save", "suggest", "generate", "delete", "runs", "publish"].includes(
           c,

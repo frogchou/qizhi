@@ -10,6 +10,13 @@ import { AssemblyResources } from "./AssemblyResources";
 import { AssemblyNavigation, type StudioTab } from "./AssemblyNavigation";
 import { PackageUpgrade, type PackageTarget } from "./PackageUpgrade";
 import { AssemblyBrief } from "./AssemblyBrief";
+import { AssemblyProjectFiles } from "./AssemblyProjectFiles";
+import {
+  projectPath,
+  validWorkspace,
+  type ImportReceipt,
+  type ProjectImport,
+} from "./assembly-project-files";
 import { AssemblyTrials } from "./AssemblyTrials";
 import {
   OptimizationProgress,
@@ -23,7 +30,7 @@ import {
   type UpgradeEntry,
   draftPath,
   emptyConfig,
-  generationOptions,
+  workspaceBuild,
   editableVersionOptions,
   editingVersionLabel,
   runtimeNativeLabel,
@@ -87,12 +94,37 @@ function changedFields(config: AssemblyConfig, base: AssemblyConfig) {
     ),
   );
 }
+function withEdit(edits: Record<string, Edit>, id: string, edit: Edit) {
+  if (JSON.stringify(edit.config) !== JSON.stringify(edit.base.config))
+    return { ...edits, [id]: edit };
+  if (!edits[id]) return edits;
+  const remaining = { ...edits };
+  delete remaining[id];
+  return remaining;
+}
 function mergeManual(edit: Edit, current: DraftSummary): Edit {
+  const changes = changedFields(edit.config, edit.base.config);
+  if (
+    changes.criteria &&
+    edit.base.config.criteria.join("\n") !== current.config.criteria.join("\n")
+  ) {
+    const base = new Set(edit.base.config.criteria);
+    const remote = new Set(current.config.criteria);
+    const local = edit.config.criteria
+      .map((line) => line.trim())
+      .filter(Boolean);
+    changes.criteria = [
+      ...new Set([
+        ...local.filter((line) => !base.has(line) || remote.has(line)),
+        ...current.config.criteria.filter((line) => !base.has(line)),
+      ]),
+    ];
+  }
   return {
     base: current,
     config: {
       ...current.config,
-      ...changedFields(edit.config, edit.base.config),
+      ...changes,
     },
   };
 }
@@ -127,6 +159,7 @@ export function AssemblyWorkspace({
     );
   const paneId = useId();
   const studio = useRef<HTMLElement>(null);
+  const criteriaField = useRef<HTMLTextAreaElement>(null);
   const detailBack = useRef<HTMLButtonElement>(null);
   const [tab, setTab] = useState<StudioTab>("assemble"),
     [visited, setVisited] = useState({ manage: false, test: false }),
@@ -139,7 +172,12 @@ export function AssemblyWorkspace({
       entry?.kind === "package" ? entry : null,
     ),
     [library, setLibrary] = useState(false),
+    [projectOpen, setProjectOpen] = useState(false),
     [confirmDelete, setConfirmDelete] = useState(false);
+  const [imported, setImported] = useState<ImportReceipt | null>(null);
+  const [confirmedDraft, setConfirmedDraft] = useState<DraftSummary | null>(
+    null,
+  );
   const [replies, setReplies] = useState<Record<string, Reply>>(
       () => sessionEdits.get(endpoint)?.replies ?? {},
     ),
@@ -165,14 +203,34 @@ export function AssemblyWorkspace({
   );
   const action = useAction(),
     request = useRequestId();
-  const current = detail.data ?? fresh,
+  const latest =
+      detail.data &&
+      confirmedDraft?.id === id &&
+      confirmedDraft.revision > detail.data.revision
+        ? {
+            ...detail.data,
+            config: confirmedDraft.config,
+            revision: confirmedDraft.revision,
+            description: confirmedDraft.description,
+          }
+        : detail.data,
+    current =
+      latest && imported?.draftId === id && imported.revision > latest.revision
+        ? { ...latest, revision: imported.revision }
+        : (latest ?? fresh),
     buffer = edits[id],
     edit = buffer ?? current;
+  const criteriaText =
+    buffer &&
+    buffer.config.criteria.join("\n") !== buffer.base.config.criteria.join("\n")
+      ? buffer.config.criteria.join("\n")
+      : current.config.criteria.join("\n");
+  const unsavedCriteria = criteriaText !== current.config.criteria.join("\n");
   const useRuntimeNative =
     edit.config.useRuntimeNative ??
     (!id && options.data?.runtimeNative ? true : undefined);
   const conflict = Boolean(
-    buffer && detail.data && buffer.base.revision !== detail.data.revision,
+    buffer && detail.data && buffer.base.revision !== current.revision,
   );
   const archived = Boolean(detail.data?.deletedAt);
   const writable =
@@ -230,6 +288,13 @@ export function AssemblyWorkspace({
       .getElementById(paneId + "-tab-" + next)
       ?.focus({ preventScroll: true });
   }
+  function openCriteria() {
+    if (tab === "assemble") criteriaField.current?.focus();
+    else {
+      navigate("assemble");
+      requestAnimationFrame(() => criteriaField.current?.focus());
+    }
+  }
   function panelProps(value: StudioTab) {
     return {
       role: "tabpanel",
@@ -238,9 +303,11 @@ export function AssemblyWorkspace({
       hidden: tab !== value,
     };
   }
-  function select(next: string) {
+  function select(next: string, keepProjectOpen = false) {
     setPackageUpgrade(null);
     if (next === id) return;
+    if (!keepProjectOpen) setProjectOpen(false);
+    setImported(null);
     setId(next);
     setSelectedBuild(undefined);
     setHistoryOpen(false);
@@ -268,16 +335,13 @@ export function AssemblyWorkspace({
       const next = { ...(old[id]?.config ?? base.config), [key]: value };
       if (!id && key === "useRuntimeNative" && value === true)
         delete next.useRuntimeNative;
-      if (JSON.stringify(next) === JSON.stringify(base.config)) {
-        if (!old[id]) return old;
-        const remaining = { ...old };
-        delete remaining[id];
-        return remaining;
-      }
-      return { ...old, [id]: { config: next, base } };
+      return withEdit(old, id, { config: next, base });
     });
   }
-  async function save(firstMessage?: string): Promise<DraftSummary> {
+  async function save(
+    firstMessage?: string,
+    creatingProject = false,
+  ): Promise<DraftSummary> {
     if (id && !detail.data)
       throw Error("当前编辑内容尚未加载，请重新读取后再保存。");
     if (conflict)
@@ -292,7 +356,8 @@ export function AssemblyWorkspace({
       current.description.trim() ||
       firstMessage ||
       edit.config.description.trim();
-    if (!description) throw Error("请描述智能体的工作，或填写智能体职责。");
+    if (!description && !creatingProject)
+      throw Error("请描述智能体的工作，或填写智能体职责。");
     const editedConfig = {
       ...edit.config,
       ...(useRuntimeNative !== undefined && { useRuntimeNative }),
@@ -310,8 +375,17 @@ export function AssemblyWorkspace({
         ...(Object.keys(savedConfig).length > 0 && { config: savedConfig }),
       },
     );
-    if (!result?.id || typeof result.revision !== "number")
+    if (
+      !result?.id ||
+      (id && result.id !== id) ||
+      typeof result.revision !== "number"
+    )
       throw Error("未确认保存成功，请重新读取当前编辑内容。");
+    if (
+      typeof result.description === "string" &&
+      Array.isArray(result.config?.criteria)
+    )
+      setConfirmedDraft(result);
     setEdits((old) => {
       const next = { ...old };
       delete next[id];
@@ -324,9 +398,42 @@ export function AssemblyWorkspace({
         delete next[""];
         return next;
       });
-      select(result.id);
+      select(result.id, creatingProject);
     }
     return result;
+  }
+  async function importProject(
+    source: ProjectImport,
+    expectedRevision: number,
+  ) {
+    if (id && expectedRevision !== current.revision)
+      throw Error("项目已有更新，请刷新项目文件后再导入。");
+    try {
+      const saved = id ? current : await save(undefined, true);
+      const result = await factoryApi.post<ImportReceipt>(
+        `${projectPath(saved.id)}/import`,
+        { revision: saved.revision, ...source },
+      );
+      if (!validWorkspace(result, saved.id) || result.revision < saved.revision)
+        throw Error("尚未确认导入结果，请刷新项目文件后核对。");
+      setImported(result);
+      // An import changes the project files only. Keep pending configuration edits
+      // based on that revision while an independent edit still requires a merge.
+      setEdits((old) => {
+        const pending = old[saved.id];
+        if (!pending || pending.base.revision !== saved.revision) return old;
+        return {
+          ...old,
+          [saved.id]: {
+            ...pending,
+            base: { ...pending.base, revision: result.revision },
+          },
+        };
+      });
+      return result;
+    } finally {
+      changed();
+    }
   }
   function submit(kind: "suggest" | "generate") {
     const text = kind === "suggest" ? reply?.text.trim() : undefined;
@@ -415,12 +522,13 @@ export function AssemblyWorkspace({
     tab === "test" ? "" : "编辑中",
   );
   const newVersion = edits[""]?.config;
-  const latest = generationOptions(detail.data?.candidates ?? [])[0]?.candidate;
+  const head = workspaceBuild(detail.data);
+  const hasBuilds = Boolean(detail.data?.candidates.length);
   const generating =
     waitingForOptimization ||
     operations.some((op) => op.kind === "generate" && pendingOperation(op));
   const editChanged =
-    Boolean(buffer) || (latest && latest.revision !== current.revision);
+    Boolean(buffer) || (head && head.revision !== current.revision);
   function openVersion(agentId: string, targetVersion: string) {
     setVersion({ id: agentId, version: targetVersion });
     navigate("manage");
@@ -587,6 +695,16 @@ export function AssemblyWorkspace({
                     ? "修改已保存"
                     : "")}
             </span>
+            {tab === "assemble" && !packageUpgrade && (
+              <button
+                type="button"
+                className="ui-action ui-small"
+                disabled={action.busy}
+                onClick={() => setProjectOpen(true)}
+              >
+                <ControlIcon name="folder" /> 项目工作区
+              </button>
+            )}
             {tab === "assemble" && !packageUpgrade && id && !archived && (
               <button
                 type="button"
@@ -654,10 +772,11 @@ export function AssemblyWorkspace({
                     <button
                       className="ui-action ui-small"
                       onClick={() =>
-                        setEdits({
-                          ...edits,
-                          [id]: mergeManual(buffer, detail.data!),
-                        })
+                        setEdits((old) =>
+                          old[id]
+                            ? withEdit(old, id, mergeManual(old[id], current))
+                            : old,
+                        )
                       }
                     >
                       合并我的改动
@@ -706,6 +825,7 @@ export function AssemblyWorkspace({
                   }
                   onSubmit={() => submit("suggest")}
                   onTest={testBuild}
+                  onCriteria={openCriteria}
                 />
                 <div className="studio-configuration" key={id + "-config"}>
                   <section
@@ -753,17 +873,65 @@ export function AssemblyWorkspace({
                           onChange={(e) => config("workflow", e.target.value)}
                         />
                       </label>
-                      <label className="assembly-field">
-                        验收条件（每行一项）
-                        <textarea
-                          value={edit.config.criteria.join("\n")}
-                          rows={2}
-                          onChange={(e) =>
-                            config("criteria", e.target.value.split("\n"))
-                          }
-                        />
-                      </label>
                     </fieldset>
+                  </section>
+                  <section
+                    className="studio-card studio-criteria"
+                    aria-label="草稿验收条件"
+                  >
+                    <header className="studio-card-title">
+                      <h2>草稿验收条件</h2>
+                      {!loadingDraft && (
+                        <span className="studio-count">
+                          {id
+                            ? `已保存 ${current.config.criteria.length} 项`
+                            : "新建中"}
+                        </span>
+                      )}
+                    </header>
+                    <p className="live-subtle">
+                      这些条件只用于当前智能体版本。你可以直接填写交付要求，也可以让装配助手根据对话整理。可用工具、权限和运行上限由中台管理。
+                    </p>
+                    <label className="assembly-field">
+                      验收条件（每行一项）
+                      <textarea
+                        ref={criteriaField}
+                        value={criteriaText}
+                        rows={3}
+                        readOnly={actionsLocked}
+                        onChange={(e) =>
+                          config(
+                            "criteria",
+                            e.target.value ? e.target.value.split("\n") : [],
+                          )
+                        }
+                      />
+                    </label>
+                    {unsavedCriteria && (
+                      <div className="studio-criteria-saved">
+                        <strong>验收条件有未保存的修改</strong>
+                        {conflict && (
+                          <p>
+                            合并时保留双方新增的条件，移除任一方删除的原条件。请在保存前核对合并结果。
+                          </p>
+                        )}
+                        {current.config.criteria.length > 0 && (
+                          <>
+                            <p>中台当前保存的条件</p>
+                            <ol>
+                              {current.config.criteria.map((line, index) => (
+                                <li key={index}>{line}</li>
+                              ))}
+                            </ol>
+                          </>
+                        )}
+                      </div>
+                    )}
+                    <p className="live-subtle">
+                      {hasBuilds
+                        ? "点击「保存修改」保留草稿。已生成的版本保留当时的条件和固定用例。要按新条件验收，点击「生成智能体」，再到「智能体测试」验证新版本。"
+                        : "点击「保存修改」可保留草稿。「生成智能体」会保存当前修改，并为这个版本生成固定用例。"}
+                    </p>
                   </section>
                   <section
                     className="studio-card studio-resources"
@@ -810,13 +978,15 @@ export function AssemblyWorkspace({
                     <div className="studio-build-state">
                       {generating
                         ? "正在生成智能体…"
-                        : latest
+                        : head
                           ? editChanged
                             ? "当前修改尚未生成"
-                            : "最近生成于 " + when(latest.createdAt)
-                          : id
-                            ? "此版本尚未生成"
-                            : "首次生成时将保存此版本"}
+                            : "当前采用的版本生成于 " + when(head.createdAt)
+                          : hasBuilds || detail.data?.workspaceCandidateId
+                            ? "当前项目尚无可直接测试的生成版本"
+                            : id
+                              ? "此版本尚未生成"
+                              : "首次生成时将保存此版本"}
                     </div>
                     <div className="studio-actions">
                       <button
@@ -849,13 +1019,27 @@ export function AssemblyWorkspace({
                       >
                         <ControlIcon name="layers" /> 生成智能体
                       </button>
-                      {latest && !generating && (
+                      {head && !generating && (
                         <button
                           type="button"
                           className="ui-action ui-quiet"
-                          onClick={() => testBuild(latest.id)}
+                          onClick={() => testBuild(head.id)}
                         >
-                          {editChanged ? "测试上次生成" : "去测试此版本"} →
+                          {!editChanged
+                            ? "去测试此版本"
+                            : detail.data?.workspaceCandidateId !== undefined
+                              ? "测试已采用版本"
+                              : "测试上次生成"}{" "}
+                          →
+                        </button>
+                      )}
+                      {!head && hasBuilds && (
+                        <button
+                          type="button"
+                          className="ui-action ui-quiet"
+                          onClick={() => navigate("test")}
+                        >
+                          查看历史生成记录 →
                         </button>
                       )}
                     </div>
@@ -930,8 +1114,7 @@ export function AssemblyWorkspace({
                 返回组装
               </button>
             </div>
-          ) : !visited.test || (id && !detail.data) ? null : latest &&
-            detail.data ? (
+          ) : !visited.test || (id && !latest) ? null : hasBuilds && latest ? (
             <div className="studio-card studio-testing">
               {generating && (
                 <p className="live-subtle">
@@ -940,14 +1123,16 @@ export function AssemblyWorkspace({
               )}
               <AssemblyTrials
                 key={id}
-                draft={detail.data}
+                draft={latest}
                 nativeOptions={options.data?.nativeSkills}
                 revision={revision + tick}
                 forms={trialForms}
                 optimization={optimization}
                 selectedBuild={selectedBuild}
                 onBuildChange={setSelectedBuild}
-                onEditDraft={() => navigate("assemble")}
+                onEditDraft={(field) =>
+                  field === "criteria" ? openCriteria() : navigate("assemble")
+                }
                 onManageVersion={(id, version) => {
                   setVersion({ id, version });
                   navigate("manage");
@@ -1110,6 +1295,31 @@ export function AssemblyWorkspace({
             </div>
           </Modal>
         )}
+      {projectOpen && active && tab === "assemble" && !packageUpgrade && (
+        <AssemblyProjectFiles
+          id={id}
+          revision={current.revision}
+          refresh={JSON.stringify([
+            current.revision,
+            detail.data?.workspaceCandidateId ?? head?.id,
+            connection,
+          ])}
+          imported={imported}
+          candidates={detail.data?.candidates ?? []}
+          writable={canSubmit}
+          action={action}
+          onCreate={async () => {
+            try {
+              await save(undefined, true);
+            } finally {
+              changed();
+            }
+          }}
+          onImport={importProject}
+          onRefresh={detail.retry}
+          onClose={() => setProjectOpen(false)}
+        />
+      )}
       {library && active && (
         <AssemblyResources
           disabled={stale}

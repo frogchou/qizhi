@@ -2,6 +2,7 @@ import { useId, useRef, useState } from "react";
 import { useFeedback } from "../../components/FeedbackNotice";
 import { TrialReceipts } from "./AssemblyReceipts";
 import { SampleReview, TrialAcceptance } from "./TrialAcceptance";
+import { CandidateCriteria } from "./CandidateCriteria";
 import type { OptimizationActions } from "./TrialOptimization";
 import type { useTrialInputs } from "./trial-inputs";
 import {
@@ -28,6 +29,7 @@ import {
 } from "./factory-model";
 import {
   generationOptions,
+  workspaceBuild,
   assemblies,
   draftPath,
   legacyImageRequired,
@@ -40,13 +42,15 @@ import {
   type TaskScope,
 } from "./assembly-model";
 
-function SourceViewer({
+export function SourceViewer({
   draftId,
   candidate,
+  initialCompare = false,
   onClose,
 }: {
   draftId: string;
   candidate: Candidate;
+  initialCompare?: boolean;
   onClose: () => void;
 }) {
   const read = useFactoryRead<CandidateSource>(
@@ -54,9 +58,13 @@ function SourceViewer({
     0,
   );
   const [path, setPath] = useState(""),
-    [compare, setCompare] = useState(false);
+    [compare, setCompare] = useState(initialCompare);
   const file =
-    read.data?.files.find((f) => f.path === path) ?? read.data?.files[0];
+    read.data?.files.find((f) => f.path === path) ??
+    (initialCompare
+      ? read.data?.files.find((f) => f.content !== f.previousContent)
+      : undefined) ??
+    read.data?.files[0];
   return (
     <Modal title="生成源码与差异" onClose={onClose} wide>
       <p className="live-subtle">
@@ -292,7 +300,7 @@ export function AssemblyTrials({
   optimization: OptimizationActions;
   selectedBuild?: string;
   onBuildChange: (id: string) => void;
-  onEditDraft: () => void;
+  onEditDraft: (field?: "criteria") => void;
   onManageVersion: (agentId: string, version: string) => void;
   disabled: boolean;
   unavailableReason?: string;
@@ -302,19 +310,26 @@ export function AssemblyTrials({
   onNewTask: (scope: TaskScope) => void;
 }) {
   const builds = generationOptions(draft.candidates);
-  const [firstBuild] = useState(() => builds[0]?.candidate.id),
+  const head = workspaceBuild(draft);
+  const [firstBuild] = useState(() => head?.id),
     [source, showSource] = useState(false);
-  const selection = selectedBuild ?? firstBuild;
-  const candidate = (
-    selection
-      ? builds.find((item) => item.candidate.id === selection)
-      : builds[0]
+  const selection =
+    selectedBuild ??
+    (draft.workspaceCandidateId === undefined
+      ? (firstBuild ?? head?.id)
+      : head?.id);
+  const candidate = builds.find(
+    (item) => item.candidate.id === selection,
   )?.candidate;
   if (!builds.length) return <Empty>还没有可测试的版本。</Empty>;
   if (!candidate)
     return (
       <div>
-        <p>当前草稿中找不到所选生成记录。请刷新，或选择要查看的生成记录。</p>
+        <p>
+          {selectedBuild
+            ? "当前草稿中找不到所选生成记录。请刷新，或选择要查看的生成记录。"
+            : "当前项目尚无可直接测试的生成版本。请选择要查看的历史生成记录。"}
+        </p>
         <label className="assembly-field">
           生成记录
           <select value="" onChange={(e) => onBuildChange(e.target.value)}>
@@ -403,6 +418,18 @@ export function AssemblyTrials({
           此次测试使用已生成的内容。当前编辑有更新，可先生成智能体再测试最新配置。
         </p>
       )}
+      {draft.workspaceCandidateId !== undefined &&
+        draft.workspaceCandidateId !== candidate.id && (
+          <p className="live-subtle">
+            正在查看历史生成记录。项目工作区显示当前采用的源码。
+          </p>
+        )}
+      <CandidateCriteria
+        key={`criteria:${candidate.id}`}
+        candidate={candidate}
+        draftId={draft.id}
+        onEdit={draft.deletedAt ? undefined : () => onEditDraft("criteria")}
+      />
       {Boolean(candidate.trialConcerns?.length) && (
         <details
           className="assembly-disclosure"
@@ -431,7 +458,6 @@ export function AssemblyTrials({
             ["生成时间", when(candidate.createdAt)],
             ["包摘要", <code>{candidate.packageDigest}</code>],
             ["测试环境标识", candidate.buildEnvironment],
-            ["验收条件", candidate.config.criteria.join("、")],
             ["企业精选 Skill", candidate.config.skills.join("、") || "未选用"],
             [
               "运行时原生能力",
@@ -462,10 +488,8 @@ export function AssemblyTrials({
         unavailableReason={unavailableReason}
         onEditDraft={onEditDraft}
         onCurrentBuild={() => {
-          const current = builds.find(
-            (b) => b.candidate.revision === draft.revision,
-          );
-          if (current) onBuildChange(current.candidate.id);
+          const current = workspaceBuild(draft, draft.revision);
+          if (current) onBuildChange(current.id);
         }}
         onManageVersion={() =>
           onManageVersion(candidate.agentId, candidate.version)
@@ -700,7 +724,7 @@ function TrialForm({
                 revision={revision}
                 onTask={onTask}
               />
-              <h4>自动断言</h4>
+              <h4>固定用例实测结果</h4>
               {run.assertions.length ? (
                 <ul className="assembly-assertions">
                   {run.assertions.map((a, i) => (
@@ -711,11 +735,17 @@ function TrialForm({
                         {a.passed ? "通过" : "未通过"}
                       </span>
                       {a.message && <small>{a.message}</small>}
+                      {!a.passed && a.diagnostic && (
+                        <details>
+                          <summary>查看失败详情</summary>
+                          <pre className="assembly-code">{a.diagnostic}</pre>
+                        </details>
+                      )}
                     </li>
                   ))}
                 </ul>
               ) : (
-                <p className="live-subtle">中台尚未返回断言记录。</p>
+                <p className="live-subtle">中台尚未返回固定用例的实测结果。</p>
               )}
               <SampleReview
                 run={run}

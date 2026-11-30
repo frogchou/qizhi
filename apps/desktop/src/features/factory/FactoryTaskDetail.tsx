@@ -209,7 +209,9 @@ function Quality({
     Boolean(
       latest.assessment?.error ||
       latest.assessment?.reportedGaps?.length ||
-      latest.assessment?.items?.some((i) => i.status !== "met"),
+      latest.assessment?.items?.some(
+        (i) => i.status !== "met" && i.status !== "not_applicable",
+      ),
     );
   const stamp = latest?.id ?? detail.task.updated_at;
   function review(decision: "accept" | "supplement") {

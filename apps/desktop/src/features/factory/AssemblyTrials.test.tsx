@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { AssemblyTrials as Trials } from "./AssemblyTrials";
 import { useTrialInputs } from "./trial-inputs";
 import {
+  draftPath,
   emptyConfig,
   type AssemblyDraft,
   type Candidate,
@@ -200,6 +201,100 @@ const trialProps = () => ({
   onChange: vi.fn(),
   onTask: vi.fn(),
   onNewTask: vi.fn(),
+});
+
+it("shows the selected generation's frozen business criteria and fixed checks separately from measured failures", async () => {
+  const get = vi.spyOn(factoryApi, "get").mockResolvedValue({
+    files: [
+      {
+        path: "tests/cases.json",
+        content: JSON.stringify([
+          {
+            name: "交付可打开的画作",
+            required: true,
+            inputJson: "{}",
+            files: [],
+            replies: [],
+            expect: [
+              {
+                path: "/artifacts/0",
+                operator: "artifact",
+                valueJson: '{"mediaType":"image/png"}',
+              },
+            ],
+          },
+        ]),
+      },
+    ],
+  });
+  const props = trialProps();
+  const failed = {
+    ...reviewed,
+    assertions: [
+      {
+        name: "交付可打开的画作",
+        required: true,
+        passed: false,
+        message: "文件格式不符",
+        diagnostic: "实际格式为 JPEG",
+      },
+    ],
+    criteria: [
+      {
+        id: "R1",
+        priority: "required",
+        requirement: "写明落款",
+        basis: "样例要求作者署名",
+      },
+      {
+        id: "C1",
+        source: "candidate",
+        priority: "required",
+        requirement: "保留作品印章",
+        basis: "保留作品印章",
+      },
+    ],
+    findings: [
+      { id: "C1", status: "not_applicable", reason: "此样例未要求印章" },
+    ],
+  };
+  render(
+    <AssemblyTrials
+      {...props}
+      draft={{
+        ...paintingDraft,
+        config: { ...painting, criteria: ["修改后需要彩色画"] },
+        candidates: [
+          { ...candidate, config: { ...painting, criteria: ["按诗意作画"] } },
+        ],
+        runs: [failed],
+      }}
+    />,
+  );
+  expect(get).not.toHaveBeenCalled();
+  const summary = screen.getByText("本次生成的验收依据");
+  fireEvent.click(summary);
+  const scope = within(summary.closest("details")!);
+  expect(scope.getByText("按诗意作画")).toBeVisible();
+  expect(scope.queryByText("修改后需要彩色画")).toBeNull();
+  const fixed = await scope.findByText("交付可打开的画作");
+  fireEvent.click(fixed);
+  expect(scope.getByText('{"mediaType":"image/png"}')).toBeVisible();
+  expect(get).toHaveBeenCalledWith(
+    draftPath(paintingDraft.id) + "/candidates/ink-build/source",
+    expect.any(AbortSignal),
+  );
+  expect(screen.getByText(/样例要求作者署名/)).toBeVisible();
+  const pinned = screen.getByText("保留作品印章").closest("li")!;
+  expect(pinned).toHaveTextContent("候选验收条件");
+  expect(pinned).toHaveTextContent("本次样例未触发");
+  expect(pinned).not.toHaveTextContent("已满足");
+  expect(pinned.textContent?.match(/保留作品印章/g)).toHaveLength(1);
+  fireEvent.click(screen.getByText("查看失败详情"));
+  expect(screen.getByText("实际格式为 JPEG")).toBeVisible();
+  const edit = scope.getByRole("button", { name: "修改草稿验收条件" });
+  fireEvent.click(edit);
+  expect(props.onEditDraft).toHaveBeenCalledWith("criteria");
 });
 
 it("shows the sealed native requirement and reads the selected trial's archived files on demand", async () => {
@@ -439,6 +534,24 @@ it("guides publication of a recognized run through unsaved edits, a stale build,
   expect(props.onManageVersion).toHaveBeenCalledWith("ink-landscape", "1.0.0");
   expect(post).not.toHaveBeenCalled();
 });
+
+it.each([null, "baseline-from-another-draft"])(
+  "does not select history when the workspace has no testable local candidate (%s)",
+  (workspaceCandidateId) => {
+    const props = trialProps();
+    const draft = { ...paintingDraft, workspaceCandidateId };
+    const view = render(<AssemblyTrials {...props} draft={draft} />);
+    expect(screen.getByRole("combobox", { name: "生成记录" })).toHaveValue("");
+    expect(screen.queryByRole("button", { name: "测试智能体" })).toBeNull();
+    view.rerender(
+      <AssemblyTrials {...props} draft={draft} selectedBuild={candidate.id} />,
+    );
+    expect(screen.getByText(/正在查看历史生成记录/)).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "生成记录" })).toHaveValue(
+      candidate.id,
+    );
+  },
+);
 
 it("does not replace a missing generation with a different program or endorse a mismatched package", () => {
   const props = trialProps(),

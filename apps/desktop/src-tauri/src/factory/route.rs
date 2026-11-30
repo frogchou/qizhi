@@ -79,6 +79,20 @@ pub(super) fn validate(method: &str, path: &str) -> Result<(), String> {
         ("GET", ["", "v1", "factory", "overview"], None) => true,
         ("GET" | "POST", ["", "v1", "factory", "assemblies" | "assembly-resources"], None) => true,
         ("GET", ["", "v1", "factory", "assemblies", draft], None) => valid_id(draft),
+        ("GET", ["", "v1", "factory", "assemblies", draft, "workspace"], None)
+        | (
+            "POST",
+            [
+                "",
+                "v1",
+                "factory",
+                "assemblies",
+                draft,
+                "workspace",
+                "read" | "import",
+            ],
+            None,
+        ) => valid_id(draft),
         (
             "GET",
             [
@@ -241,6 +255,7 @@ mod tests {
             "/v1/factory/assemblies",
             "/v1/factory/assemblies/options",
             "/v1/factory/assemblies/draft",
+            "/v1/factory/assemblies/draft/workspace",
             "/v1/factory/assemblies/draft/candidates/snapshot/source",
             "/v1/factory/assembly-resources",
             "/v1/factory/assembly-resources/skill/rules/1.2.0",
@@ -258,6 +273,8 @@ mod tests {
             "/v1/factory/agents/alpha/versions/1.0.1/delete",
             "/v1/factory/assemblies",
             "/v1/factory/assemblies/draft/save",
+            "/v1/factory/assemblies/draft/workspace/read",
+            "/v1/factory/assemblies/draft/workspace/import",
             "/v1/factory/assemblies/draft/suggest",
             "/v1/factory/assemblies/draft/generate",
             "/v1/factory/assemblies/draft/operations/job/stop",
@@ -297,6 +314,14 @@ mod tests {
             ("POST", "/v1/factory/agents/a/versions/1.0.0/delete?force=1"),
             ("POST", "/v1/factory/assemblies/../save"),
             ("GET", "/v1/factory/assemblies/draft/save"),
+            ("GET", "/v1/factory/assemblies/draft/workspace/read"),
+            ("POST", "/v1/factory/assemblies/draft/workspace"),
+            ("POST", "/v1/factory/assemblies/%2f/workspace/import"),
+            ("POST", "/v1/factory/assemblies/draft/workspace/other"),
+            (
+                "POST",
+                "/v1/factory/assemblies/draft/workspace/read?path=file",
+            ),
             ("GET", "/v1/factory/assemblies/draft/runs/trial/optimize"),
             ("POST", "/v1/factory/assemblies/draft/runs/%2F/optimize"),
             (

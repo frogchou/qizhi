@@ -169,7 +169,7 @@ type Read<T> = {
 };
 export function useFactoryRead<T>(
   path: FactoryReadPath | null,
-  revision: number,
+  revision: number | string,
 ) {
   const [result, setResult] = useState<Read<T>>({
     path: "",

@@ -17,6 +17,7 @@ export function AssemblyBrief({
   onReply,
   onSubmit,
   onTest,
+  onCriteria,
 }: {
   initialBrief: string;
   messages: AssemblyDraft["messages"];
@@ -30,6 +31,7 @@ export function AssemblyBrief({
   onReply: (text: string) => void;
   onSubmit: () => void;
   onTest: (candidateId: string) => void;
+  onCriteria: () => void;
 }) {
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -145,6 +147,14 @@ export function AssemblyBrief({
           }}
         />
         <div className="studio-composer-actions">
+          <button
+            type="button"
+            className="ui-action ui-quiet ui-small"
+            onClick={onCriteria}
+            disabled={Boolean(readStatus)}
+          >
+            验收条件
+          </button>
           <small>Ctrl + Enter 发送</small>
           <button
             type="submit"

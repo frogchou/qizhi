@@ -36,6 +36,9 @@ describe("factory desktop transport", () => {
       ["GET", root],
       ["GET", root + "/options"],
       ["GET", root + "/draft"],
+      ["GET", root + "/draft/workspace"],
+      ["POST", root + "/draft/workspace/read"],
+      ["POST", root + "/draft/workspace/import"],
       ["GET", root + "/draft/candidates/snapshot/source"],
       ["POST", root],
       ["POST", root + "/draft/save"],
@@ -58,6 +61,11 @@ describe("factory desktop transport", () => {
       expect(validFactoryRoute(method, path), path).toBe(true);
     for (const [method, path] of [
       ["POST", root + "/options"],
+      ["POST", root + "/draft/workspace"],
+      ["GET", root + "/draft/workspace/import"],
+      ["POST", root + "/%2f/workspace/read"],
+      ["POST", root + "/draft/workspace/other"],
+      ["POST", root + "/draft/workspace/read?path=file"],
       ["POST", "/v1/factory/agents/qa/versions/1.2.0/upgrade"],
       ["GET", "/v1/factory/agents/qa/versions/1.2.0/upgrade?file=extra"],
       ["GET", root + "/draft/save"],
