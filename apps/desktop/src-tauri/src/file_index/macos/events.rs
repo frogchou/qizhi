@@ -97,8 +97,17 @@ struct Callback {
 
 struct Pending {
     history_complete: bool,
+    live_after: Option<u64>,
     recovery: Recovery,
     events: Vec<MacEvent>,
+}
+
+impl Pending {
+    fn is_live_rename(&self, id: u64, flags: u32) -> bool {
+        self.history_complete
+            && self.live_after.is_some_and(|start| id > start)
+            && flags & (RENAMED | MUST_SCAN_SUBDIRS) == RENAMED
+    }
 }
 
 #[derive(Default)]
@@ -135,6 +144,7 @@ impl Watcher {
             relative_root,
             pending: Mutex::new(Pending {
                 history_complete: since.is_none(),
+                live_after: None,
                 recovery: Recovery::default(),
                 events: vec![],
             }),
@@ -179,6 +189,10 @@ impl Watcher {
         if !started {
             return None;
         }
+        // A rename made while the app was stopped can arrive after HistoryDone.
+        // Keep startup events for path reconciliation, without dating them as live activity.
+        watcher.flush();
+        watcher.callback.pending.lock().ok()?.live_after = Some(current_event_id());
         Some(watcher)
     }
 
@@ -275,9 +289,8 @@ unsafe extern "C" fn receive_events(
             if let Ok(suffix) = relative.strip_prefix(&callback.relative_root) {
                 (
                     callback.root.join(suffix),
-                    (pending.history_complete
-                        && flags & RENAMED != 0
-                        && flags & MUST_SCAN_SUBDIRS == 0)
+                    pending
+                        .is_live_rename(id, flags)
                         .then(|| chrono::Utc::now().timestamp_millis()),
                 )
             } else {
@@ -409,7 +422,26 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use super::{Volume, Watcher, current_event_id};
+    use super::{MUST_SCAN_SUBDIRS, Pending, RENAMED, Recovery, Volume, Watcher, current_event_id};
+
+    #[test]
+    fn only_specific_renames_after_startup_and_history_replay_are_live() {
+        let mut pending = Pending {
+            history_complete: true,
+            live_after: None,
+            recovery: Recovery::default(),
+            events: Vec::new(),
+        };
+        assert!(!pending.is_live_rename(40, RENAMED));
+        pending.live_after = Some(40);
+        assert!(!pending.is_live_rename(39, RENAMED));
+        assert!(!pending.is_live_rename(40, RENAMED));
+        assert!(pending.is_live_rename(41, RENAMED));
+        assert!(!pending.is_live_rename(41, RENAMED | MUST_SCAN_SUBDIRS));
+        assert!(!pending.is_live_rename(41, 0));
+        pending.history_complete = false;
+        assert!(!pending.is_live_rename(41, RENAMED));
+    }
 
     #[test]
     fn native_stream_receives_an_actual_apfs_rename_and_delete() {
