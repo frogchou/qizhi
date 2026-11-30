@@ -707,6 +707,8 @@ async function openStudio(page: Page) {
     .click();
   return page.locator(".assembly-studio");
 }
+test.use({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" });
+
 test.beforeEach(async ({ page }) => {
   await install(page);
   await page.emulateMedia({ reducedMotion: "reduce" });
