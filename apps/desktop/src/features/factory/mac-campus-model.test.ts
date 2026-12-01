@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { projectCampusTask } from "./mac-campus-model";
+import { campusTaskCategory, projectCampusTask } from "./mac-campus-model";
 import { campusTraffic } from "./mac-campus-traffic";
+import { buildCampusTrace, type CampusTaskDetail } from "./mac-campus-trace";
 import type { TaskDetail } from "./factory-model";
 
 const stamp = "2026-11-30T08:00:00.000Z";
@@ -67,6 +68,16 @@ const audit: TaskDetail = {
       occurredAt: stamp,
     },
     {
+      id: 2,
+      taskId: "real-audit",
+      kind: "agent_launch_requested",
+      source: "control_plane",
+      state: "leasing",
+      message: "开始分派审计助理",
+      detail: { instanceId: "inst-audit" },
+      occurredAt: stamp,
+    },
+    {
       id: 3,
       taskId: "real-audit",
       kind: "agent_started",
@@ -91,7 +102,7 @@ const audit: TaskDetail = {
   acceptanceRounds: [],
 };
 
-const channel: TaskDetail = {
+const channel: CampusTaskDetail = {
   task: {
     id: "real-channel",
     goal: "发布渠道确认",
@@ -116,7 +127,15 @@ const channel: TaskDetail = {
       },
     },
   ],
-  nodes: [],
+  nodes: [
+    {
+      id: "channel-confirm",
+      plan_id: "plan-channel",
+      node_key: "confirm",
+      node_type: "human_interaction",
+      state: "awaiting_user_input",
+    },
+  ],
   attempts: [],
   activities: [
     {
@@ -134,6 +153,7 @@ const channel: TaskDetail = {
   interactions: [
     {
       id: "interaction-channel",
+      taskNodeId: "channel-confirm",
       title: "发布渠道",
       prompt: "请确认发布渠道是官网还是客户工作台。",
       state: "pending",
@@ -154,6 +174,7 @@ describe("campus live projection", () => {
     expect(view.buildings).toEqual(["intake", "hub", "agents", "runtime"]);
     expect(view.routes).toEqual([
       ["intake", "hub"],
+      ["agents", "runtime"],
       ["hub", "agents"],
     ]);
     expect(view.waiting).toBeNull();
@@ -162,9 +183,12 @@ describe("campus live projection", () => {
     expect(view.outputs).toEqual([
       {
         id: "artifact-audit",
+        artifactId: "artifact-audit",
         title: "合规核对清单.txt",
         revision: 1,
         body: null,
+        mediaType: "text/plain",
+        format: null,
         building: "agents",
       },
     ]);
@@ -185,6 +209,7 @@ describe("campus live projection", () => {
   it("groups handoffs and dedups waiting orders to match the campus counts", () => {
     const groups = campusTraffic(records);
     expect(groups.map((group) => group.id).sort()).toEqual([
+      "agents-runtime",
       "hub-agents",
       "intake-hub",
       "waiting-hub",
@@ -207,7 +232,7 @@ describe("campus live projection", () => {
         group.stop ? group.members.map(({ id }) => id) : [],
       ),
     ).size;
-    expect(inTransit).toBe(3);
+    expect(inTransit).toBe(4);
     expect(waiting).toBe(1);
   });
 
@@ -221,5 +246,159 @@ describe("campus live projection", () => {
     expect(
       campusTraffic([{ id: accepted.task.id, goal: accepted.task.goal, view }]),
     ).toEqual([]);
+  });
+});
+
+describe("任务工作台", () => {
+  it("按派工、运行实例和已归档产物连到交付楼", () => {
+    const detail: CampusTaskDetail = {
+      ...audit,
+      task: { ...audit.task, state: "accepted", revision_number: 1 },
+      nodes: audit.nodes.map((node) => ({ ...node, state: "completed" })),
+      attempts: audit.attempts.map((attempt) => ({
+        ...attempt,
+        state: "completed",
+      })),
+      delivery: {
+        revisionNumber: 1,
+        answers: [],
+        artifactIds: ["artifact-audit"],
+        supportingArtifactIds: [],
+      },
+    };
+    expect(buildCampusTrace(detail).routes).toEqual(
+      expect.arrayContaining([
+        ["intake", "hub"],
+        ["hub", "agents"],
+        ["agents", "runtime"],
+        ["runtime", "output"],
+      ]),
+    );
+  });
+
+  it("沿当前任务的跨楼调用显示去向和已返回的结果", () => {
+    const detail: CampusTaskDetail = {
+      ...audit,
+      nodes: [
+        ...audit.nodes,
+        {
+          ...audit.nodes[0],
+          id: "knowledge",
+          node_key: "lookup",
+          capability: "knowledge.retrieve",
+          state: "completed",
+        },
+      ],
+      capabilityCalls: [
+        {
+          id: "lookup",
+          planId: "plan-audit",
+          parentKey: "verify",
+          childKey: "lookup",
+          capability: "knowledge.retrieve",
+          state: "returned",
+          createdAt: stamp,
+          settledAt: stamp,
+        },
+      ],
+    };
+    expect(buildCampusTrace(detail).routes).toEqual(
+      expect.arrayContaining([
+        ["agents", "assets"],
+        ["assets", "agents"],
+      ]),
+    );
+  });
+
+  it("区分待办、执行、失败与已结束状态", () => {
+    expect(
+      [
+        "awaiting_review",
+        "awaiting_user_input",
+        "running",
+        "unknown",
+        "accepted",
+        "planning_failed",
+        "interrupted",
+      ].map(campusTaskCategory),
+    ).toEqual([
+      "action",
+      "action",
+      "running",
+      "running",
+      "ended",
+      "ended",
+      "ended",
+    ]);
+  });
+
+  it("按决定的实际节点定位等待，缺少位置时保留待办", () => {
+    const detail: CampusTaskDetail = {
+      ...channel,
+      nodes: [
+        {
+          ...audit.nodes[0],
+          id: "asset",
+          plan_id: "plan-channel",
+          capability: "knowledge.retrieve",
+          state: "awaiting_user_input",
+        },
+      ],
+      interactions: [
+        { ...channel.interactions![0], taskNodeId: "asset" },
+        { ...channel.interactions![0], id: "unknown", taskNodeId: undefined },
+      ],
+    };
+    const trace = buildCampusTrace(detail);
+    expect(trace.pending.map((item) => item.building)).toEqual([
+      "assets",
+      null,
+    ]);
+    expect(trace.pending[0].evidence).toContain("node:asset");
+  });
+
+  it("按同一计划的真实依赖连线，其他任务的事件和无依据的交接不进入路线", () => {
+    const build: CampusTaskDetail = {
+      ...audit,
+      nodes: [
+        ...audit.nodes,
+        {
+          ...audit.nodes[0],
+          id: "next",
+          node_key: "next",
+          capability: "quality.check",
+          depends_on: ["verify"],
+          state: "pending",
+        },
+      ],
+      activities: [
+        ...audit.activities.filter(
+          (event) => event.kind !== "agent_launch_requested",
+        ),
+        {
+          ...audit.activities[1],
+          id: 99,
+          taskId: "another",
+          message: "其他任务的成果",
+        },
+      ],
+    };
+    const trace = buildCampusTrace(build);
+    expect(trace.steps.some((step) => step.title === "其他任务的成果")).toBe(
+      false,
+    );
+    expect(trace.links).toContainEqual({
+      from: "node:node-audit",
+      to: "node:next",
+      kind: "dependency",
+    });
+    expect(trace.routes).toEqual([
+      ["intake", "hub"],
+      ["agents", "runtime"],
+      ["hub", "agents"],
+    ]);
+    expect(trace.steps.find((step) => step.id === "node:next")?.recorded).toBe(
+      false,
+    );
   });
 });

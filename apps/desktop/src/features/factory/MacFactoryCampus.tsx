@@ -1,137 +1,195 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ControlIcon } from "../../components/ControlIcon";
-import { Modal } from "./FactoryControls";
+import { FeedbackScope } from "../../components/FeedbackNotice";
 import { useFactoryMode } from "./factory-client";
 import { useFactoryFeed } from "./factory-feed";
+import { stateName, when, type Task } from "./factory-model";
+import { MacCampusDecision } from "./MacCampusDecision";
+import { MacCampusOutput } from "./MacCampusOutput";
+import { MacCampusTaskWorkbench } from "./MacCampusTaskWorkbench";
+import { MacCampusViewport } from "./MacCampusViewport";
 import { campusDemoTasks } from "./mac-campus-demo";
-import { useCampusTasks } from "./mac-campus-feed";
+import { useCampusTaskDetail, useCampusTaskList } from "./mac-campus-feed";
 import {
   campusBuildings,
   projectCampusTask,
   type CampusBuilding,
+  type CampusRoute,
 } from "./mac-campus-model";
 import {
   campusStations,
   hubEquipmentStatus,
-  projectHubDemo,
+  projectHubOperations,
   stationHasTask,
 } from "./mac-campus-stations";
-import { campusTaskStop, campusTraffic } from "./mac-campus-traffic";
-import type { ShowcaseStage } from "./mac-campus-showcase";
-import { MacCampusViewport } from "./MacCampusViewport";
+import {
+  buildCampusTrace,
+  type CampusStep,
+  type CampusTrace,
+} from "./mac-campus-trace";
+import { campusTraffic, campusTrafficLayout } from "./mac-campus-traffic";
 import "./mac-factory-campus.css";
 
-const groupPageSize = 8;
-type CampusOutput = ReturnType<typeof projectCampusTask>["outputs"][number];
+type Output = ReturnType<typeof projectCampusTask>["outputs"][number];
+type Tour = {
+  stepId: string;
+  origin: CampusBuilding | null;
+  flight: CampusRoute | null;
+};
+const demos: Task[] = campusDemoTasks.map(({ task }) => ({
+  id: task.id,
+  taskId: task.id,
+  goal: task.goal,
+  state: task.state,
+  sourceSystem: task.source_system ?? "",
+  acceptanceMode: task.acceptance_mode,
+  createdAt: task.created_at,
+  updatedAt: task.updated_at,
+  planVersion: null,
+}));
 
 export default function MacFactoryCampus() {
   const connection = useFactoryMode();
-  const live = connection.mode === "live";
+  return (
+    <CampusView
+      key={connection.revision}
+      mode={connection.mode}
+      connectionError={connection.error}
+    />
+  );
+}
+
+function CampusView({
+  mode,
+  connectionError,
+}: {
+  mode: ReturnType<typeof useFactoryMode>["mode"];
+  connectionError?: string;
+}) {
+  const live = mode === "live";
+  const demo = mode === "demo";
   const feed = useFactoryFeed(live);
-  const campus = useCampusTasks(live, feed.revision);
-  const details = live ? campus.details : campusDemoTasks;
-  const records = useMemo(
-    () =>
-      details.map((detail) => ({
-        id: detail.task.id,
-        goal: detail.task.goal,
-        view: projectCampusTask(detail),
-      })),
-    [details],
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const revision = feed.revision + refreshVersion;
+  const list = useCampusTaskList(live, revision);
+  const [selection, setSelection] = useState<Task>();
+  const [observedTasks, setObservedTasks] = useState<
+    Record<string, Task["state"] | undefined>
+  >({});
+  const items = (demo ? demos : list.items)
+    .map((item) => ({
+      ...item,
+      state: observedTasks[item.taskId + "/" + item.updatedAt] ?? item.state,
+    }))
+    .sort(
+      (a, b) =>
+        b.createdAt.localeCompare(a.createdAt) ||
+        b.taskId.localeCompare(a.taskId),
+    );
+  const current =
+    selection && items.find((item) => item.taskId === selection.taskId);
+  const selected =
+    live && list.empty ? undefined : (current ?? selection ?? items[0]);
+  const selectedId = selected?.taskId;
+  const selectedRef = useRef(selectedId);
+  useLayoutEffect(() => {
+    selectedRef.current = selectedId;
+  }, [selectedId]);
+  useEffect(() => {
+    if (selected)
+      setSelection((previous) =>
+        previous?.taskId === selected.taskId
+          ? previous
+          : (previous ?? selected),
+      );
+  }, [selected]);
+
+  const read = useCampusTaskDetail(live, selectedId, revision);
+  const detail = demo
+    ? campusDemoTasks.find(({ task }) => task.id === selectedId)
+    : read.data;
+  const reportedTask = detail?.task;
+  const selectedSummary =
+    list.items.find((item) => item.taskId === selectedId) ?? selection;
+  useEffect(() => {
+    if (
+      live &&
+      reportedTask &&
+      selectedSummary?.taskId === reportedTask.id &&
+      reportedTask.updated_at >= selectedSummary.updatedAt &&
+      reportedTask.state !== selectedSummary.state
+    )
+      setObservedTasks((previous) => {
+        const key = reportedTask.id + "/" + selectedSummary.updatedAt;
+        return previous[key] === reportedTask.state
+          ? previous
+          : { ...previous, [key]: reportedTask.state };
+      });
+  }, [live, reportedTask, selectedSummary]);
+  const trace = useMemo(() => detail && buildCampusTrace(detail), [detail]);
+  const task = useMemo(
+    () => (detail && trace ? projectCampusTask(detail, trace) : null),
+    [detail, trace],
   );
-  const groups = useMemo(() => campusTraffic(records), [records]);
-  const inTransit = useMemo(
+  const [building, setBuilding] = useState<CampusBuilding | null>(null);
+  const [stationId, setStation] = useState<string | null>(null);
+  const [tour, setTour] = useState<Tour | null>(null);
+  const [output, setOutput] = useState<Output | null>(null);
+  const [dockOpen, setDockOpen] = useState(true);
+  const dockTitle = useRef<HTMLHeadingElement>(null);
+  const outputTrigger = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!live || !list.empty) return;
+    outputTrigger.current = null;
+    setSelection(undefined);
+    setBuilding(null);
+    setStation(null);
+    setTour(null);
+    setOutput(null);
+  }, [live, list.empty]);
+  const groups = useMemo(
     () =>
-      groups.reduce(
-        (count, group) => count + (group.route ? group.members.length : 0),
-        0,
-      ),
-    [groups],
-  );
-  const waiting = useMemo(
-    () =>
-      new Set(
-        groups.flatMap((group) =>
-          group.stop ? group.members.map(({ id }) => id) : [],
-        ),
-      ).size,
-    [groups],
+      task && detail
+        ? campusTraffic(
+            [
+              {
+                id: task.id,
+                goal: detail.task.goal,
+                view: task,
+              },
+            ],
+            "history",
+          )
+        : [],
+    [task, detail],
   );
   const hubOperations = useMemo(
-    () => projectHubDemo(records.map(({ view }) => view)),
-    [records],
+    () => projectHubOperations(task ? [task] : [], live),
+    [task, live],
   );
-  const liveError = live ? campus.error || feed.error : "";
-  const liveStatus = !live
-    ? ""
-    : liveError
-      ? (campus.details.length
-          ? "当前显示上次快照 · "
-          : "无法读取中台工单 · ") + liveError
-      : campus.loading && !records.length
-        ? "正在读取中台工单"
-        : !records.length
-          ? "中台暂无工单"
-          : "实时连接";
-  const [showcase, setShowcase] = useState<ShowcaseStage | null>(null);
-  const [building, setBuilding] = useState<CampusBuilding | null>(null);
-  const [stationSelection, setStation] = useState<{
-    id: string;
-    showOrders: boolean;
-  } | null>(null);
-  const [selectedTask, setSelectedTask] = useState("");
-  const [output, setOutput] = useState<CampusOutput | null>(null);
-  const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
-  const [groupPage, setGroupPage] = useState(0);
-  const [recordsOpen, setRecordsOpen] = useState(false);
-  const dockTitle = useRef<HTMLHeadingElement>(null);
-  const roomReturn = useRef<HTMLButtonElement>(null);
-  const recordsButton = useRef<HTMLButtonElement>(null);
-  const outputTrigger = useRef<HTMLButtonElement | null>(null);
-
-  const selected = records.find(({ id }) => id === selectedTask);
-  const group = groups.find(({ id }) => id === selectedGroup);
-  const groupPageCount = Math.ceil(
-    (group?.members.length ?? 0) / groupPageSize,
-  );
-  const task = selected?.view ?? null;
-  const stop = task ? campusTaskStop(task) : undefined;
-  const station = campusStations.find(
-    ({ id, building: room }) =>
-      id === stationSelection?.id && room === building,
-  );
-  const stationOperation =
-    station && building === "hub" ? hubOperations[station.id] : undefined;
-  const showStationOrders = Boolean(stationSelection?.showOrders);
-  const buildingLabel = building ? campusBuildings[building].label : "";
-  const panel = recordsOpen
-    ? "records"
-    : station
-      ? "station"
-      : building
-        ? null
-        : task
-          ? "timeline"
-          : group
-            ? "group"
-            : null;
-  const panelSelection = station
-    ? station.id + (showStationOrders ? "-orders" : "")
-    : (building ?? (selectedTask || selectedGroup));
-  const visibleGroups = useMemo(
-    () =>
-      task
-        ? groups.filter(({ members }) =>
-            members.some(({ id }) => id === task.id),
-          )
-        : groups,
-    [task, groups],
-  );
-
-  useEffect(() => {
-    if (panel) dockTitle.current?.focus({ preventScroll: true });
-    else if (building) roomReturn.current?.focus({ preventScroll: true });
-  }, [building, panel, panelSelection]);
+  const station = stationId
+    ? campusStations.find((item) => item.id === stationId)
+    : undefined;
+  const tourIndex =
+    tour && trace
+      ? Math.max(
+          0,
+          trace.tour.findIndex((step) => step.id === tour.stepId),
+        )
+      : 0;
+  const tourStep = tour ? trace?.tour[tourIndex] : undefined;
+  const location = building ? campusBuildings[building].label : "栖知园区";
+  const pending =
+    trace?.pending.filter((item) =>
+      building ? item.building === building : !item.building,
+    ) ?? [];
+  const stale = read.loading || Boolean(read.error || feed.error);
+  const pendingHere = building
+    ? pending.length > 0
+    : Boolean(trace?.pending.length);
+  const dockVisible =
+    (dockOpen || building || tour) &&
+    Boolean(selected || building || read.error);
 
   useEffect(() => {
     if (!output && outputTrigger.current) {
@@ -140,83 +198,126 @@ export default function MacFactoryCampus() {
     }
   }, [output]);
 
-  function finishShowcase() {
-    setShowcase(null);
-    setStation(null);
+  function openTask(item: Task) {
+    if (item.taskId === selectedId) {
+      setDockOpen(true);
+      return;
+    }
+    selectedRef.current = item.taskId;
+    outputTrigger.current = null;
+    setSelection(item);
     setBuilding(null);
-  }
-
-  function openGroup(id: string) {
-    if (id !== selectedGroup) setGroupPage(0);
-    setSelectedGroup(id);
-    setSelectedTask("");
-    setRecordsOpen(false);
     setStation(null);
-    setBuilding(null);
-  }
-
-  function openTask(id: string) {
-    if (showcase) finishShowcase();
-    if (recordsOpen) setSelectedGroup(null);
-    setSelectedTask(id);
-    setRecordsOpen(false);
-    setStation(null);
-    setBuilding(null);
+    setTour(null);
+    setOutput(null);
+    setDockOpen(true);
   }
 
   function openBuilding(id: CampusBuilding) {
-    setRecordsOpen(false);
-    setStation(null);
     setBuilding(id);
+    setStation(null);
+    setDockOpen(true);
+    if (tour) setTour(null);
+    requestAnimationFrame(() =>
+      dockTitle.current?.focus({ preventScroll: true }),
+    );
   }
 
-  function selectStation(id: string) {
-    setRecordsOpen(false);
-    setStation((previous) => {
-      if (previous?.id !== id) return { id, showOrders: false };
-      return hubOperations[id]?.taskIds.length && !previous.showOrders
-        ? { id, showOrders: true }
-        : previous;
-    });
+  function returnToCampus() {
+    setBuilding(null);
+    setStation(null);
+    setTour(null);
+  }
+
+  function finishTour() {
+    setBuilding(tour?.origin ?? null);
+    setStation(null);
+    setTour(null);
+  }
+
+  function startTour() {
+    const entry = trace?.tour[0];
+    if (!entry) return;
+    setTour({ origin: building, stepId: entry.id, flight: null });
+    setStation(null);
+    setBuilding(entry.building);
+  }
+
+  function moveTour(index: number) {
+    const step = trace?.tour[index];
+    if (!tour || !trace || !step) return;
+    const from = tourStep?.building;
+    const to = step.building;
+    const flight =
+      index > tourIndex &&
+      from &&
+      to &&
+      trace.routes.find(
+        ([a, b]) =>
+          a === from &&
+          b === to &&
+          campusTrafficLayout.some(({ id }) => id === a + "-" + b) &&
+          trace.links.some(
+            (link) =>
+              link.kind === "handoff" &&
+              link.to === step.id &&
+              link.from === tourStep?.id,
+          ),
+      );
+    setTour({ ...tour, stepId: step.id, flight: flight || null });
+    setBuilding(flight ? null : to);
   }
 
   function back() {
-    if (recordsOpen) setRecordsOpen(false);
-    else if (station && showStationOrders)
-      setStation({ id: station.id, showOrders: false });
+    if (tour) finishTour();
     else if (station) setStation(null);
-    else if (showcase) finishShowcase();
-    else if (building) setBuilding(null);
-    else if (task) setSelectedTask("");
-    else setSelectedGroup(null);
-    if (panel === "group" || (recordsOpen && !building && !task && !group))
-      recordsButton.current?.focus({ preventScroll: true });
+    else if (building) returnToCampus();
+    else {
+      setDockOpen(false);
+      return;
+    }
+    requestAnimationFrame(() =>
+      dockTitle.current?.focus({ preventScroll: true }),
+    );
+  }
+  function refreshTask(id: string) {
+    if (selectedRef.current === id) setRefreshVersion((value) => value + 1);
+    else list.refresh();
+  }
+  function openOutput(item: Output, trigger?: HTMLElement) {
+    outputTrigger.current = trigger ?? null;
+    setOutput(item);
   }
 
-  const stationTasks = station
-    ? records.filter((record) =>
-        stationOperation
-          ? stationOperation.taskIds.includes(record.id)
-          : (!task || task.id === record.id) &&
-            stationHasTask(station, record.view),
-      )
-    : [];
-  const sectionName =
-    panel === "records"
-      ? "工单记录"
-      : panel === "group"
-        ? "交接工单"
-        : panel === "timeline"
-          ? "工单轨迹"
-          : "工位详情";
-  const title =
-    panel === "timeline"
-      ? selected?.goal
-      : panel === "group"
-        ? group?.label
-        : panel === "records"
-          ? "工单记录"
-          : station?.label;
+  const relatedStation = station && task && stationHasTask(station, task);
+  const stationOperation = station ? hubOperations[station.id] : undefined;
+  const deliveryOutput =
+    task?.outputs.find((item) => item.body !== null) ??
+    task?.outputs.find((item) =>
+      detail?.delivery?.artifactIds.includes(item.id),
+    );
+  const shownSteps =
+    building && trace
+      ? trace.steps.filter((step) => step.building === building)
+      : [];
+  const shownOutputs =
+    task?.outputs.filter(
+      ({ id, building: room }) =>
+        !building ||
+        room === building ||
+        (building === "output" && detail?.delivery?.artifactIds.includes(id)),
+    ) ?? [];
+  const title = tour
+    ? "参观任务"
+    : (station?.label ?? (building ? location : "任务过程"));
+  const detailReadMessage =
+    !detail && live && selected
+      ? read.loading
+        ? "正在读取当前任务…"
+        : "任务详情暂不可用，仅显示列表状态。"
+      : !selected
+        ? "工作台暂无任务。"
+        : "";
 
   return (
     <section
@@ -225,13 +326,16 @@ export default function MacFactoryCampus() {
       onKeyDown={(event) => {
         if (
           event.key === "Escape" &&
-          (panel || showcase || building) &&
           !output &&
-          !event.defaultPrevented
+          !event.defaultPrevented &&
+          !(
+            event.target instanceof Element &&
+            event.target.closest("dialog[open]")
+          ) &&
+          (tour || building || dockVisible)
         ) {
           event.preventDefault();
-          if (showcase && !station) finishShowcase();
-          else back();
+          back();
         }
       }}
     >
@@ -239,327 +343,381 @@ export default function MacFactoryCampus() {
         <MacCampusViewport
           building={building}
           onBuilding={openBuilding}
+          onOutside={returnToCampus}
           task={task}
-          groups={groups}
-          visibleGroups={visibleGroups}
-          activeGroup={selectedGroup}
-          onGroup={openGroup}
-          station={stationSelection?.id ?? null}
-          onStation={selectStation}
+          live={live}
+          visibleGroups={groups}
+          activeGroup={null}
+          onGroup={(id) => {
+            const group = groups.find((item) => item.id === id);
+            const target = group?.stop
+              ? task?.waitingBuilding
+              : group?.route?.[1];
+            if (target) openBuilding(target);
+          }}
+          station={stationId}
+          onStation={(id) => {
+            setStation(id);
+            setDockOpen(true);
+          }}
           hubOperations={hubOperations}
-          showcase={Boolean(showcase)}
+          showcase={tour?.flight ?? null}
           onShowcaseStage={(stage) => {
-            setShowcase(stage);
-            if (stage === "hub") setBuilding("hub");
+            if (stage === "hub" && tour?.flight) {
+              setBuilding(tour.flight[1]);
+              setTour({ ...tour, flight: null });
+            }
           }}
         />
       </div>
-
       <header className="mac-campus-header">
         <div className="mac-campus-location">
-          {building && (
-            <button
-              type="button"
-              aria-label="返回园区"
-              ref={roomReturn}
-              onClick={() => {
-                if (showcase) finishShowcase();
-                else {
-                  setStation(null);
-                  setBuilding(null);
-                  setRecordsOpen(false);
-                }
-              }}
-            >
-              ← 园区
-            </button>
-          )}
-          <h1>{building ? buildingLabel + " · 剖切" : "栖知园区"}</h1>
-          {!building && selected && <span>/ {selected.goal}</span>}
+          <h1>
+            {location}
+            {building ? " · 剖切" : ""}
+          </h1>
+          {building && <span>点击室外空白处返回 · Esc</span>}
         </div>
         <div className="mac-campus-header-actions">
           <span className="mac-campus-mode" data-live={live}>
-            {live ? "中台实况" : "示例数据"}
+            {live
+              ? "中台实况"
+              : demo
+                ? "示例数据"
+                : mode === "error"
+                  ? "连接设置不可用"
+                  : "读取连接设置"}
           </span>
-          {(!building || showcase) && (
-            <button
-              type="button"
-              className="mac-campus-showcase-toggle"
-              onClick={() => {
-                if (showcase) finishShowcase();
-                else {
-                  setRecordsOpen(false);
-                  setSelectedTask("");
-                  setSelectedGroup(null);
-                  setShowcase("entry");
-                }
-              }}
-            >
-              {showcase ? "退出参观" : "参观园区"}
-            </button>
-          )}
-          {!showcase && (
-            <button
-              type="button"
-              ref={recordsButton}
-              aria-expanded={recordsOpen}
-              onClick={() => setRecordsOpen(!recordsOpen)}
-            >
-              <ControlIcon name="layers" size={16} />
-              工单记录
+          <button
+            type="button"
+            className="mac-campus-showcase-toggle"
+            disabled={!trace}
+            onClick={tour ? finishTour : startTour}
+          >
+            {tour ? "退出参观" : "参观园区"}
+          </button>
+          {selected && !dockVisible && (
+            <button type="button" onClick={() => setDockOpen(true)}>
+              查看过程
             </button>
           )}
         </div>
       </header>
-
-      {!building && !showcase && (
-        <section className="mac-campus-metrics" aria-label="园区运行概况">
-          <dl>
-            <div>
-              <dt>交接中</dt>
-              <dd>{String(inTransit).padStart(2, "0")}</dd>
-            </div>
-            <div>
-              <dt>等待中</dt>
-              <dd>{String(waiting).padStart(2, "0")}</dd>
-            </div>
-          </dl>
-          {liveStatus && (
-            <p
-              className="mac-campus-live-status"
-              role="status"
-              data-error={Boolean(liveError)}
-            >
-              {liveStatus}
-            </p>
-          )}
-        </section>
+      <MacCampusTaskWorkbench
+        items={items}
+        selected={selected}
+        loading={list.loading || mode === "loading"}
+        loadingMore={list.loadingMore}
+        hasMore={list.hasMore}
+        error={list.error || connectionError || ""}
+        retry={list.retry}
+        loadMore={list.loadMore}
+        onSelect={openTask}
+      />
+      {feed.error && !list.error && (
+        <p className="mac-campus-connection-note" role="status">
+          实时更新暂不可用 · {feed.error}
+        </p>
       )}
 
-      {showcase && showcase !== "hub" && (
-        <div className="mac-campus-showcase-caption" role="status">
-          <strong>{showcase === "entry" ? "入口 · 栖知" : "跟随送件车"}</strong>
-          {showcase === "cart" && <span>需求接待大厅 → 智能体中台</span>}
-        </div>
-      )}
-      {panel && (
-        <section
-          className="mac-campus-dock"
-          aria-label={sectionName}
-          key={panel}
-          data-panel={panel}
-        >
-          <div className="mac-campus-dock-heading">
-            <div className="mac-campus-title">
-              <h2 ref={dockTitle} tabIndex={-1}>
-                {title}
-              </h2>
-              {panel === "station" && stationOperation && (
-                <span
-                  className="mac-campus-equipment-status"
-                  data-operation={stationOperation.state}
-                >
-                  {hubEquipmentStatus[stationOperation.state]}
-                </span>
-              )}
-              {panel === "timeline" && task && (
-                <span
-                  className="mac-campus-task-status"
-                  data-waiting={Boolean(task.waiting)}
-                >
-                  {task.status}
-                </span>
-              )}
-            </div>
-            <button type="button" className="mac-campus-back" onClick={back}>
-              {panel === "timeline" && group
-                ? "← 返回交接工单"
-                : panel === "group" || panel === "records"
-                  ? "关闭"
-                  : "← 返回"}
-            </button>
-          </div>
-
-          {panel === "group" && group && (
-            <>
-              <p className="mac-campus-group-route">
-                {group.direction}
-                <span>
-                  {group.members.length} {group.stop ? "单等待" : "笔交接"}
-                </span>
-              </p>
-              <ul className="mac-campus-records" key={groupPage}>
-                {group.members
-                  .slice(
-                    groupPage * groupPageSize,
-                    (groupPage + 1) * groupPageSize,
-                  )
-                  .map((member) => (
-                    <li key={member.id}>
-                      <button type="button" onClick={() => openTask(member.id)}>
-                        <strong>{member.goal}</strong>
-                        <span>{member.status}</span>
-                      </button>
-                    </li>
-                  ))}
-              </ul>
-              {groupPageCount > 1 && (
-                <nav
-                  className="mac-campus-pagination"
-                  aria-label="交接工单翻页"
-                >
-                  <button
-                    type="button"
-                    disabled={groupPage === 0}
-                    onClick={() => setGroupPage(groupPage - 1)}
+      {dockVisible && (
+        <FeedbackScope key={selectedId ?? "empty"} active>
+          <section
+            className="mac-campus-dock"
+            aria-label={title}
+            data-panel={tour ? "tour" : building ? "building" : "timeline"}
+          >
+            <div className="mac-campus-dock-heading">
+              <div className="mac-campus-title">
+                <h2 ref={dockTitle} tabIndex={-1}>
+                  {title}
+                </h2>
+                {stationOperation && (
+                  <span
+                    className="mac-campus-equipment-status"
+                    data-operation={stationOperation.state}
                   >
-                    上一页
-                  </button>
-                  <span aria-live="polite">
-                    第 {groupPage + 1} / {groupPageCount} 页
+                    {hubEquipmentStatus(stationOperation.state, live)}
                   </span>
-                  <button
-                    type="button"
-                    disabled={groupPage + 1 >= groupPageCount}
-                    onClick={() => setGroupPage(groupPage + 1)}
-                  >
-                    下一页
-                  </button>
-                </nav>
+                )}
+                {pendingHere && (
+                  <span className="mac-campus-task-status" data-waiting>
+                    等待用户决策
+                  </span>
+                )}
+              </div>
+              {(tour || station || !building || selected) && (
+                <button
+                  type="button"
+                  className="mac-campus-back"
+                  onClick={back}
+                >
+                  {tour
+                    ? "退出参观"
+                    : station
+                      ? "← 返回建筑"
+                      : building
+                        ? "返回任务"
+                        : "收起过程"}
+                </button>
               )}
-            </>
-          )}
-          {panel === "records" && (
-            <>
-              <ul className="mac-campus-records">
-                {records.map(({ id, goal, view }) => (
-                  <li key={id}>
+            </div>
+            <div
+              className="mac-campus-dock-body"
+              key={tour ? "tour" : (building ?? "timeline")}
+            >
+              {detailReadMessage && <p role="status">{detailReadMessage}</p>}
+              {read.error && (
+                <p role="status">
+                  {detail
+                    ? "当前显示同一任务的上次快照 · " +
+                      when(detail.task.updated_at) +
+                      " · "
+                    : ""}
+                  {read.error}{" "}
+                  <button type="button" onClick={read.retry}>
+                    重新读取任务
+                  </button>
+                </p>
+              )}
+              {tour && tourStep && trace ? (
+                <div className="mac-campus-tour-step">
+                  {tour.flight ? (
+                    <p role="status">正在跟随本任务交接车辆…</p>
+                  ) : (
+                    <CampusTraceStep step={tourStep} trace={trace} />
+                  )}
+                  {trace.gaps.length > 0 && <p>{trace.gaps.join(" · ")}</p>}
+                  <p className="mac-campus-gap">
+                    按已记录时间浏览。地面箭头对应卡片里的步骤关系。
+                  </p>
+                  <nav aria-label="参观步骤">
                     <button
                       type="button"
-                      aria-pressed={task?.id === id}
-                      onClick={() => openTask(id)}
+                      disabled={!tourIndex || Boolean(tour.flight)}
+                      onClick={() => moveTour(tourIndex - 1)}
                     >
-                      <strong>{goal}</strong>
-                      <span>{view.status}</span>
+                      上一步
                     </button>
-                  </li>
-                ))}
-              </ul>
-              {!records.length && (
-                <p className="mac-campus-station-description">
-                  {live ? "中台暂无工单" : "暂无工单"}
-                </p>
-              )}
-            </>
-          )}
-          {panel === "timeline" && task && (
-            <>
-              <ol className="mac-campus-timeline" aria-label="工单时间轴">
-                {task.buildings.map((id, index) => (
-                  <li
-                    key={id}
-                    data-first={index === 0}
-                    data-last={index === task.buildings.length - 1}
-                    data-waiting={Boolean(
-                      task.waiting && task.waitingBuilding === id,
+                    <span>
+                      {tourIndex + 1} / {trace.tour.length}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={
+                        tourIndex + 1 === trace.tour.length ||
+                        Boolean(tour.flight)
+                      }
+                      onClick={() => moveTour(tourIndex + 1)}
+                    >
+                      下一步
+                    </button>
+                    {tourStep.building && (
+                      <button
+                        type="button"
+                        disabled={Boolean(tour.flight)}
+                        onClick={() => openBuilding(tourStep.building!)}
+                      >
+                        查看建筑详情
+                      </button>
                     )}
-                  >
-                    <button type="button" onClick={() => openBuilding(id)}>
-                      <i aria-hidden="true" />
-                      {campusBuildings[id].label}
-                    </button>
-                  </li>
-                ))}
-              </ol>
-              <div className="mac-campus-dock-footer">
-                <p>
-                  {task.waiting ? (
+                  </nav>
+                </div>
+              ) : detail && trace ? (
+                <>
+                  {pending.map((item) => (
+                    <MacCampusDecision
+                      key={item.id + (item.reviewId ?? "")}
+                      item={item}
+                      detail={detail}
+                      steps={trace.steps}
+                      live={live}
+                      stale={stale}
+                      onChange={() => refreshTask(detail.task.id)}
+                      onDelivery={
+                        deliveryOutput
+                          ? () => openOutput(deliveryOutput)
+                          : undefined
+                      }
+                    />
+                  ))}
+                  {building ? (
                     <>
-                      <strong>{stop?.label ?? "等待"}</strong> {task.waiting}
+                      {station && (
+                        <p className="mac-campus-station-description">
+                          {station.description}{" "}
+                          {relatedStation
+                            ? "当前任务有相关记录。"
+                            : "当前任务在此工位暂无关联记录。"}
+                        </p>
+                      )}
+                      {!shownSteps.length && !pending.length && (
+                        <p>当前任务在这里没有可展示的记录。</p>
+                      )}
+                      <ol className="mac-campus-trace-list">
+                        {shownSteps.map((step) => (
+                          <li key={step.id}>
+                            <CampusTraceStep step={step} trace={trace} />
+                          </li>
+                        ))}
+                      </ol>
                     </>
                   ) : (
-                    "来源 · " + task.source
+                    <>
+                      <ol
+                        className="mac-campus-timeline"
+                        aria-label="已到达环节"
+                      >
+                        {task?.buildings.map((id, index) => (
+                          <li
+                            key={id}
+                            data-first={index === 0}
+                            data-last={index === task.buildings.length - 1}
+                            data-waiting={task.waitingBuildings.has(id)}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => openBuilding(id)}
+                            >
+                              <i aria-hidden="true" />
+                              {campusBuildings[id].label}
+                              {task.waitingBuildings.has(id) && " · 等待"}
+                            </button>
+                          </li>
+                        ))}
+                      </ol>
+                      {trace.pending
+                        .filter((item) => item.building)
+                        .map((item) => (
+                          <button
+                            type="button"
+                            key={item.id}
+                            onClick={() => openBuilding(item.building!)}
+                          >
+                            {item.title} ·{" "}
+                            {campusBuildings[item.building!].label}
+                          </button>
+                        ))}
+                      {trace.gaps.length > 0 && (
+                        <p className="mac-campus-gap">
+                          {trace.gaps.join(" · ")}
+                        </p>
+                      )}
+                      {trace.steps.some((step) => !step.building) && (
+                        <details className="mac-campus-building-links">
+                          <summary>查看位置未记录的环节</summary>
+                          {trace.steps
+                            .filter((step) => !step.building)
+                            .map((step) => (
+                              <CampusTraceStep key={step.id} step={step} />
+                            ))}
+                        </details>
+                      )}
+                      <details className="mac-campus-building-links">
+                        <summary>查看全部建筑</summary>
+                        <nav aria-label="园区建筑">
+                          {(
+                            Object.keys(campusBuildings) as CampusBuilding[]
+                          ).map((id) => (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={() => openBuilding(id)}
+                            >
+                              {campusBuildings[id].label}
+                            </button>
+                          ))}
+                        </nav>
+                      </details>
+                    </>
                   )}
-                </p>
-                {task.outputs.length > 0 ? (
+                </>
+              ) : null}
+              {shownOutputs.length > 0 &&
+                (!tour || tourStep?.id === "delivery") && (
                   <ul className="mac-campus-outputs">
-                    {task.outputs.map((item) => (
+                    {shownOutputs.map((item) => (
                       <li key={item.id}>
                         <button
                           type="button"
-                          onClick={(event) => {
-                            outputTrigger.current = event.currentTarget;
-                            setOutput(item);
-                          }}
+                          onClick={(event) =>
+                            openOutput(item, event.currentTarget)
+                          }
                         >
-                          <ControlIcon name="file" size={15} />
-                          查看成果 · {item.title}
+                          <ControlIcon name="file" size={15} /> 查看成果 ·{" "}
+                          {item.title}
                           {item.revision && <small>v{item.revision}</small>}
                         </button>
                       </li>
                     ))}
                   </ul>
-                ) : (
-                  <span>暂无成果</span>
                 )}
-              </div>
-            </>
-          )}
-          {panel === "station" && station && (
-            <>
-              <p className="mac-campus-station-description">
-                {station.description}
-              </p>
-              {stationTasks.length ? (
-                stationOperation && !showStationOrders ? (
-                  <div className="mac-campus-station-summary">
-                    <span>{stationTasks.length} 张关联工单</span>
-                    <button
-                      type="button"
-                      onClick={() => selectStation(station.id)}
-                    >
-                      <ControlIcon name="layers" size={15} />
-                      查看工单
-                    </button>
-                  </div>
-                ) : (
-                  <ul className="mac-campus-records" aria-label="关联工单">
-                    {stationTasks.map(({ id, goal, view }) => (
-                      <li key={id}>
-                        <button type="button" onClick={() => openTask(id)}>
-                          <strong>{goal}</strong>
-                          <span>
-                            {stationOperation?.state === "running"
-                              ? "编排回放"
-                              : station.records === "waiting"
-                                ? view.waiting
-                                : view.status}
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )
-              ) : (
-                <p className="mac-campus-station-description">暂无关联工单</p>
-              )}
-            </>
-          )}
-        </section>
-      )}
-
-      {output && (
-        <div className="mac-campus-artifact">
-          <Modal title={output.title} onClose={() => setOutput(null)}>
-            <p className="mac-campus-artifact-version">
-              {output.revision ? "版本 " + output.revision : "版本未记录"}
-            </p>
-            <div className="mac-campus-artifact-content">
-              {output.body ?? "此成果仅记录了文件名称。"}
             </div>
-          </Modal>
-        </div>
+          </section>
+          {output && selectedId && (
+            <MacCampusOutput
+              key={output.id}
+              output={output}
+              taskId={selectedId}
+              live={live}
+              onClose={() => setOutput(null)}
+            />
+          )}
+        </FeedbackScope>
       )}
     </section>
+  );
+}
+
+const relationLabels = {
+  dependency: ["依赖步骤", "后续步骤"],
+  call: ["调用来源", "调用步骤"],
+  return: ["返回来源", "返回去向"],
+  revision: ["来自修订", "根据修订重新规划"],
+  handoff: ["交接来源", "交接去向"],
+  execution: ["执行来源", "运行实例"],
+  delivery: ["成果来源", "交付去向"],
+};
+
+function CampusTraceStep({
+  step,
+  trace,
+}: {
+  step: CampusStep;
+  trace?: CampusTrace;
+}) {
+  const related = trace?.links.flatMap((link) => {
+    if (link.to !== step.id && link.from !== step.id) return [];
+    const incoming = link.to === step.id;
+    const other = trace.steps.find(
+      (entry) => entry.id === (incoming ? link.from : link.to),
+    );
+    return other
+      ? [{ label: relationLabels[link.kind][incoming ? 0 : 1], other }]
+      : [];
+  });
+  return (
+    <article className="mac-campus-trace-step">
+      <h3>{step.title}</h3>
+      <small>
+        {[
+          step.at ? when(step.at) : "时间未记录",
+          step.version,
+          step.state ? stateName(step.state) : undefined,
+          !step.recorded ? "计划节点" : undefined,
+          !step.building ? "建筑未记录" : undefined,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      </small>
+      {step.lines.map((line, i) => (
+        <p key={i}>{line}</p>
+      ))}
+      {related?.map(({ label, other }) => (
+        <p className="mac-campus-relation" key={label + other.id}>
+          {label} · {other.title}
+        </p>
+      ))}
+    </article>
   );
 }

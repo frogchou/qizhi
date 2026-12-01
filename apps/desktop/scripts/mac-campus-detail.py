@@ -21,16 +21,17 @@ def box(bucket, center, size):
     ))
 
 
-def panel_rails(bucket, face, offset):
-    bounds = [face.matrix_world @ vertex.co for vertex in face.data.vertices]
+def panel_rails(bucket, face, placement):
+    matrix = placement @ face.matrix_world
+    bounds = [matrix @ vertex.co for vertex in face.data.vertices]
     lo = tuple(min(v[axis] for v in bounds) for axis in range(3))
     hi = tuple(max(v[axis] for v in bounds) for axis in range(3))
-    cx = (lo[0] + hi[0]) / 2 + offset
+    cx = (lo[0] + hi[0]) / 2
     cz = (lo[2] + hi[2]) / 2
     y = lo[1] - 0.015 if face.name.startswith("南面") else hi[1] + 0.015
     for z in (lo[2] + 0.065, hi[2] - 0.065):
         box(bucket, (cx, y, z), (hi[0] - lo[0] - 0.045, 0.048, 0.058))
-    for x in (lo[0] + offset + 0.075, hi[0] + offset - 0.075):
+    for x in (lo[0] + 0.075, hi[0] - 0.075):
         box(bucket, (x, y, cz), (0.058, 0.048, hi[2] - lo[2] - 0.18))
 
 

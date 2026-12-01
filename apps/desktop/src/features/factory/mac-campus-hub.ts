@@ -134,6 +134,14 @@ export function createHubEquipment(
         }
       }
     },
+    resetMaterials() {
+      for (const { surfaces } of stations)
+        for (const [material, original] of surfaces) {
+          material.color.copy(original.color);
+          material.emissive.copy(original.emissive);
+          material.emissiveIntensity = original.intensity;
+        }
+    },
     draw(now: number, visible: boolean, motionAllowed: boolean) {
       root.visible = visible;
       if (!visible || !runner) return false;

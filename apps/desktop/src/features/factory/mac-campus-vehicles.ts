@@ -8,7 +8,6 @@ import {
   type CurvePath,
   type Raycaster,
 } from "three";
-import { showcaseRouteId } from "./mac-campus-showcase";
 import type { CampusTrafficGroup } from "./mac-campus-traffic";
 
 export type TrafficPoint = { id: string; x: number; y: number };
@@ -26,7 +25,7 @@ export function campusVehicleProgress(elapsed: number, length: number) {
 
 export function createCampusVehicles(
   template: Group,
-  groups: readonly CampusTrafficGroup[],
+  groups: readonly Pick<CampusTrafficGroup, "id" | "stop">[],
   paths: ReadonlyMap<string, CurvePath<Vector3>>,
 ) {
   const root = new Group();
@@ -40,6 +39,7 @@ export function createCampusVehicles(
   const vehicles = groups.map((group) => {
     const mesh = template.clone();
     root.add(mesh);
+    mesh.visible = false;
     const path = paths.get(group.id);
     if (group.stop) {
       mesh.position.fromArray(group.stop.position);
@@ -54,13 +54,17 @@ export function createCampusVehicles(
 
   return {
     root,
-    update(visible: readonly CampusTrafficGroup[], active: string | null) {
+    update(visible: ReadonlySet<string>, active: string | null) {
       selected = active;
       for (const { group, mesh } of vehicles) {
-        mesh.visible = visible.includes(group);
+        mesh.visible = visible.has(group.id);
       }
     },
-    draw(now: number, animate: boolean, showcaseProgress?: number) {
+    draw(
+      now: number,
+      animate: boolean,
+      showcase?: { id: string; progress: number },
+    ) {
       if (animate && previous !== null) {
         elapsed += Math.min(now - previous, 100) / 1000;
       }
@@ -70,8 +74,8 @@ export function createCampusVehicles(
         if (!mesh.visible) continue;
         if (path) {
           const progress =
-            group.id === showcaseRouteId && showcaseProgress !== undefined
-              ? showcaseProgress
+            group.id === showcase?.id
+              ? showcase.progress
               : campusVehicleProgress(elapsed, path.getLength());
           mesh.position.copy(path.getPoint(progress));
           mesh.position.y = 0.035;

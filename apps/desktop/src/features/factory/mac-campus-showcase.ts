@@ -1,17 +1,17 @@
 import { MathUtils, Spherical, Vector3, type CurvePath } from "three";
 
 export type ShowcaseStage = "entry" | "cart" | "hub";
-export const showcaseRouteId = "intake-hub";
 
 export function showcaseShot(
   elapsed: number,
   lane: CurvePath<Vector3>,
   reducedMotion: boolean,
+  entrance: boolean,
 ) {
   const length = lane.getLength();
-  const entryTime = 2300;
+  const entryTime = entrance ? 1400 : 0;
   const driveTime = ((length - 2.5) / 3.4) * 1000;
-  const endTime = reducedMotion ? 4450 : entryTime + driveTime + 650;
+  const endTime = reducedMotion ? 350 : entryTime + driveTime + 450;
   const stage: ShowcaseStage =
     elapsed >= endTime ? "hub" : elapsed >= entryTime ? "cart" : "entry";
   const drive = reducedMotion
@@ -25,12 +25,16 @@ export function showcaseShot(
   const vehicle = lane.getPoint(progress);
   const arrival = MathUtils.smoothstep(drive, 0.84, 1);
   const approach = new Vector3(vehicle.x + 4.25, 1.45, vehicle.z - 0.65).lerp(
-    new Vector3(0, 1.95, 2.65),
+    entrance
+      ? new Vector3(0, 1.95, 2.65)
+      : lane.getPoint(1).add(new Vector3(0, 1.8, 0)),
     arrival,
   );
-  const blend = reducedMotion
-    ? Number(stage !== "entry")
-    : MathUtils.smoothstep(elapsed, entryTime, entryTime + 1050);
+  const blend = !entrance
+    ? 1
+    : reducedMotion
+      ? Number(stage !== "entry")
+      : MathUtils.smoothstep(elapsed, entryTime, entryTime + 1050);
   return {
     stage,
     progress,

@@ -33,14 +33,18 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import campusUrl from "./campus-assets/campus.glb.gz?url";
 import cartUrl from "./campus-assets/cart.glb.gz?url";
 import layout from "./campus-assets/layout.json";
-import { campusBuildings, type CampusBuilding } from "./mac-campus-model";
-
-import { campusLane, type CampusTrafficGroup } from "./mac-campus-traffic";
 import {
-  showcaseRouteId,
-  showcaseShot,
-  type ShowcaseStage,
-} from "./mac-campus-showcase";
+  campusBuildings,
+  type CampusBuilding,
+  type CampusRoute,
+} from "./mac-campus-model";
+
+import {
+  campusLane,
+  campusTrafficLayout,
+  type CampusTrafficGroup,
+} from "./mac-campus-traffic";
+import { showcaseShot, type ShowcaseStage } from "./mac-campus-showcase";
 import { loadCampusSurfaces } from "./mac-campus-surfaces";
 import { campusHaze, createCampusLandscape } from "./mac-campus-landscape";
 import { createHubEquipment } from "./mac-campus-hub";
@@ -80,9 +84,9 @@ const damp = (n: number) => MathUtils.smoothstep(n, 0, 1);
 function preset(building: Building): Pose {
   if (!building) {
     return {
-      target: new Vector3(0.8, 0.85, -2.4),
-      orbit: new Spherical(53, 1.285, -0.215),
-      width: 88,
+      target: new Vector3(1.6, 0.85, 1.5),
+      orbit: new Spherical(58, 1.2, -0.18),
+      width: 104,
     };
   }
   if (building === "hub") {
@@ -246,7 +250,7 @@ function routeLayer(path: CurvePath<Vector3>, rework: boolean) {
     depthWrite: false,
   });
   group.add(
-    new Mesh(new TubeGeometry(path, Math.ceil(length * 4), 0.039, 5), material),
+    new Mesh(new TubeGeometry(path, Math.ceil(length * 4), 0.075, 5), material),
   );
   const shape = new Shape();
   shape.moveTo(0.58, 0);
@@ -255,7 +259,9 @@ function routeLayer(path: CurvePath<Vector3>, rework: boolean) {
   shape.lineTo(-0.42, -0.3);
   shape.closePath();
   const arrowGeometry = new ShapeGeometry(shape).rotateX(-Math.PI / 2);
-  for (let distance = 2.8; distance < length - 1; distance += 5.4) {
+  const intervals = Math.max(1, Math.ceil((length - 2) / 4.8));
+  for (let i = 0; i <= intervals; i++) {
+    const distance = 1 + (i * (length - 2)) / intervals;
     const progress = distance / length;
     const arrow = new Mesh(arrowGeometry, material);
     const forward = path.getTangent(progress);
@@ -271,9 +277,7 @@ export function createCampusScene(
   host: HTMLDivElement,
   onLabels: (labels: CampusLabels) => void,
   onMotion: (moving: boolean) => void,
-  groups: readonly CampusTrafficGroup[],
   onTraffic: (points: TrafficPoint[]) => void,
-  hubOperations: HubEquipmentOperations,
   onShowcaseStage: (stage: ShowcaseStage) => void,
 ) {
   const renderer = new WebGLRenderer({ antialias: true, alpha: false });
@@ -306,14 +310,17 @@ export function createCampusScene(
   const routes = new Group();
   const paths = new Map<string, CurvePath<Vector3>>();
   const routeLayers = new Map<string, ReturnType<typeof routeLayer>>();
-  for (const { id, route } of groups) {
-    if (!route) continue;
+  function addRoute(id: string, route: CampusRoute) {
+    if (routeLayers.has(id)) return;
     const path = campusLane(route);
     const layer = routeLayer(path, route[0] === "output");
+    layer.group.visible = false;
     paths.set(id, path);
     routeLayers.set(id, layer);
     routes.add(layer.group);
   }
+  for (const { id, route } of campusTrafficLayout)
+    if (route) addRoute(id, route);
   scene.add(routes);
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const loadController = new AbortController();
@@ -321,6 +328,7 @@ export function createCampusScene(
   let surfaces: Awaited<ReturnType<typeof loadCampusSurfaces>> | null = null;
   let traffic: ReturnType<typeof createCampusVehicles> | null = null;
   let hub: ReturnType<typeof createHubEquipment> | null = null;
+  let hubState = "";
   let daylight: ReturnType<typeof createCampusDaylight>;
   let movingVehicles = false;
   let trafficPaused = false;
@@ -335,7 +343,7 @@ export function createCampusScene(
   let building: Building = null;
   let transition: Transition | null = null;
   let overview = preset(null);
-  let tour: { start: number; stage: ShowcaseStage } | null = null;
+  let tour: { id: string; start: number; stage: ShowcaseStage } | null = null;
   let focalDistance = overview.orbit.radius;
   let width = overview.width,
     pixelWidth = 0,
@@ -455,10 +463,15 @@ export function createCampusScene(
         redraw();
       }
     }
-    const tourLane = paths.get(showcaseRouteId);
+    const tourLane = tour ? paths.get(tour.id) : undefined;
     const tourFrame =
       tour && tourLane && !building && !transition
-        ? showcaseShot(now - tour.start, tourLane, reducedMotion.matches)
+        ? showcaseShot(
+            now - tour.start,
+            tourLane,
+            reducedMotion.matches,
+            tour.id === "intake-hub",
+          )
         : undefined;
     if (tour && tourFrame) {
       apply(tourFrame.pose);
@@ -491,7 +504,13 @@ export function createCampusScene(
       movingVehicles &&
       !trafficPaused &&
       motionAllowed;
-    traffic?.draw(now, animateTraffic, tourFrame?.progress);
+    traffic?.draw(
+      now,
+      animateTraffic,
+      tourFrame && tour
+        ? { id: tour.id, progress: tourFrame.progress }
+        : undefined,
+    );
     const animateHub = hub?.draw(
       now,
       building === "hub" && !transition,
@@ -577,19 +596,45 @@ export function createCampusScene(
       visible: readonly CampusTrafficGroup[],
       activeGroup: string | null,
       selectedStation: string | null,
-      showcase: boolean,
+      showcase: CampusRoute | null,
       taskSelected: boolean,
+      hubOperations: HubEquipmentOperations,
+      live: boolean,
     ) {
       if (!model || closed) return;
-      movingVehicles = visible.some(({ route }) => route);
+      const showcaseRouteId = showcase?.join("-");
+      const vehicleIds = new Set(
+        visible.filter(({ route }) => !live || !route).map(({ id }) => id),
+      );
+      if (showcaseRouteId && !next) vehicleIds.add(showcaseRouteId);
+      movingVehicles = !live && visible.some(({ route }) => route);
+      const visibleIds = new Set(visible.map(({ id }) => id));
+      for (const { id, route } of visible) if (route) addRoute(id, route);
+      const rendered: string[] = [];
       for (const [id, layer] of routeLayers) {
-        layer.group.visible = visible.some((group) => group.id === id);
+        layer.group.visible =
+          (showcase && !next && id === showcaseRouteId) || visibleIds.has(id);
+        if (layer.group.visible && !next) rendered.push(id);
         layer.material.opacity =
           activeGroup === id || taskSelected ? 0.94 : showcase ? 0.6 : 0.53;
       }
-      traffic?.update(visible, activeGroup);
+      renderer.domElement.dataset.renderedRoutes = rendered.join(" ");
+      traffic?.update(vehicleIds, activeGroup);
+      const operationState = Object.entries(hubOperations)
+        .map(([id, operation]) => id + ":" + operation?.state)
+        .join("|");
+      if (operationState !== hubState) {
+        if (hub) {
+          hub.resetMaterials();
+          scene.remove(hub.root);
+          release(hub.root);
+        }
+        hub = createHubEquipment(model, hubOperations);
+        scene.add(hub.root);
+        hubState = operationState;
+      }
       hub?.select(next === "hub" ? selectedStation : null);
-      if (tour && !showcase) {
+      if (tour && tour.id !== showcaseRouteId) {
         tour = null;
         if (!building && !next) finish(overview);
       }
@@ -616,9 +661,13 @@ export function createCampusScene(
           onMotion(true);
         }
       }
-      if (showcase && !tour && !next && paths.has(showcaseRouteId)) {
+      if (showcaseRouteId && !tour && !next && paths.has(showcaseRouteId)) {
         if (!transition) overview = snapshot();
-        tour = { start: performance.now(), stage: "entry" };
+        tour = {
+          id: showcaseRouteId,
+          start: performance.now(),
+          stage: "entry",
+        };
         finish(overview);
       }
       redraw();
@@ -636,8 +685,7 @@ export function createCampusScene(
       );
       if (building) {
         const room = model.getObjectByName(building + "-inside");
-        if (!room) return;
-        const hit = ray.intersectObject(room, true)[0];
+        const hit = room && ray.intersectObject(room, true)[0];
         for (
           let object: Object3D | null | undefined = hit?.object;
           object && object !== room;
@@ -646,6 +694,12 @@ export function createCampusScene(
           if (object.name.startsWith("station-"))
             return { station: object.name.slice("station-".length) };
         }
+        if (hit) return;
+        const exterior = model.children.filter(
+          (root) => root.visible && root.name.startsWith(building + "-"),
+        );
+        if (!ray.intersectObjects(exterior, true).length)
+          return { outside: true };
         return;
       }
       const site = ray.intersectObjects(
@@ -742,9 +796,8 @@ export function createCampusScene(
         center.y = bounds.max.y + 0.24;
         stationAnchors.set(id, center);
       }
-      traffic = createCampusVehicles(cart.value, groups, paths);
-      hub = createHubEquipment(model, hubOperations);
-      scene.add(model, traffic.root, hub.root);
+      traffic = createCampusVehicles(cart.value, campusTrafficLayout, paths);
+      scene.add(model, traffic.root);
       daylight = createCampusDaylight(
         renderer,
         scene,

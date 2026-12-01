@@ -72,10 +72,15 @@ station_prefixes = {
 cart_objects = {
     obj.name for obj in bpy.data.collections["默认全景 · 三辆带货斗牵引车"].all_objects
 }
-billboard_objects = {
-    obj.name for obj in bpy.data.collections["site-gate-billboard"].all_objects
-}
-billboard_offset = -5.1
+billboard = bpy.data.collections["site-gate-billboard"]
+billboard_objects = {obj.name for obj in billboard.all_objects}
+billboard_origin = bpy.data.objects[billboard.name].matrix_world.translation
+# Place the sign behind the hub, on the grass beside the courtyard path.
+billboard_placement = (
+    Matrix.Translation(Vector((4.9, 12.2, 0)))
+    @ Matrix.Scale(0.76, 4)
+    @ Matrix.Translation(-billboard_origin)
+)
 camera_manifest = {}
 
 
@@ -234,7 +239,7 @@ for item in depsgraph.object_instances:
         continue
     matrix = item.matrix_world.copy()
     if owner in billboard_objects or name in billboard_objects:
-        matrix.translation.x += billboard_offset
+        matrix = billboard_placement @ matrix
     used = {}
     if layer != "site" and not layer.startswith("hub-"):
         details.refine_workshop(geometry, layer, station, name, data, matrix)
@@ -327,7 +332,7 @@ faces.append(tuple(range(start, start + 4)))
 
 for side in ("南面（入园） 牌面", "北面（出园） 牌面"):
     details.panel_rails(geometry["site", None, "panel_silver"],
-                        bpy.data.objects[side], billboard_offset)
+                        bpy.data.objects[side], billboard_placement)
 
 details.trim_worktop(
     geometry["hub-inside", "dispatch", "panel_silver 缎面银"],

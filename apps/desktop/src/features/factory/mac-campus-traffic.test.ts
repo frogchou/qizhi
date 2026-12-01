@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { campusDemoTasks } from "./mac-campus-demo";
-import { projectCampusTask } from "./mac-campus-model";
+import {
+  campusBuildings,
+  projectCampusTask,
+  type CampusBuilding,
+} from "./mac-campus-model";
 import { campusLane, campusTraffic, rightLanePath } from "./mac-campus-traffic";
 import { campusVehicleProgress } from "./mac-campus-vehicles";
 
@@ -14,6 +18,28 @@ function trafficRecord(detail: (typeof campusDemoTasks)[number]) {
 }
 
 describe("macOS 园区交接交通", () => {
+  it("任意两座建筑之间的右车道都沿可用的园区道路连通", () => {
+    const buildings = Object.keys(campusBuildings) as CampusBuilding[];
+    for (const from of buildings) {
+      for (const to of buildings) {
+        if (from === to) continue;
+        const lane = campusLane([from, to]);
+        expect(lane.getLength()).toBeGreaterThan(2);
+        expect(lane.getPoint(0.5).toArray().every(Number.isFinite)).toBe(true);
+      }
+    }
+  });
+
+  it("运行时到验收的路线连接两栋楼的门口", () => {
+    const lane = campusLane(["runtime", "output"]);
+    const start = lane.getPoint(0);
+    const end = lane.getPoint(1);
+    expect(start.x).toBeCloseTo(11, 0);
+    expect(start.z).toBeCloseTo(16.929, 0);
+    expect(end.x).toBeCloseTo(27, 0);
+    expect(end.z).toBeCloseTo(11.034, 0);
+  });
+
   it("两个方向各自沿右车道，调头换到对侧", () => {
     const center = [
       [0, 0, 9],

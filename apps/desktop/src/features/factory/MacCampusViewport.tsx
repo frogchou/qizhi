@@ -9,6 +9,7 @@ import outputImage from "./campus-assets/output.jpg";
 import {
   campusBuildings,
   type CampusBuilding,
+  type CampusRoute,
   type projectCampusTask,
 } from "./mac-campus-model";
 import { campusTaskStop, type CampusTrafficGroup } from "./mac-campus-traffic";
@@ -24,15 +25,16 @@ import { createCampusScene, type CampusLabels } from "./mac-campus-scene";
 type Props = {
   building: CampusBuilding | null;
   onBuilding: (building: CampusBuilding) => void;
+  onOutside: () => void;
   task: ReturnType<typeof projectCampusTask> | null;
-  groups: readonly CampusTrafficGroup[];
+  live: boolean;
   visibleGroups: readonly CampusTrafficGroup[];
   activeGroup: string | null;
   onGroup: (group: string) => void;
   station: string | null;
   onStation: (station: string) => void;
   hubOperations: HubEquipmentOperations;
-  showcase: boolean;
+  showcase: CampusRoute | null;
   onShowcaseStage: (stage: ShowcaseStage) => void;
 };
 const keys = Object.keys(campusBuildings) as CampusBuilding[];
@@ -147,7 +149,7 @@ export function MacCampusViewport(props: Props) {
       placeTrafficLabels(viewport, trafficNodes.current, trafficPoints.current);
   }, [points, moving, state, props.building, props.showcase]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     current.current = props;
     view.current?.update(
       props.building,
@@ -156,8 +158,14 @@ export function MacCampusViewport(props: Props) {
       props.station,
       props.showcase,
       Boolean(props.task),
+      props.hubOperations,
+      props.live,
     );
   }, [props]);
+
+  useEffect(() => {
+    if (state === "fallback" && props.showcase) props.onShowcaseStage("hub");
+  }, [state, props]);
 
   useEffect(() => {
     const el = host.current;
@@ -168,13 +176,11 @@ export function MacCampusViewport(props: Props) {
         el,
         setPoints,
         setMoving,
-        props.groups,
         (points) => {
           trafficPoints.current = points;
           if (el.parentElement instanceof HTMLDivElement)
             placeTrafficLabels(el.parentElement, trafficNodes.current, points);
         },
-        props.hubOperations,
         (stage) => current.current.onShowcaseStage(stage),
       );
     } catch {
@@ -198,8 +204,15 @@ export function MacCampusViewport(props: Props) {
       .load()
       .then(() => {
         if (canceled) return;
-        const { building, visibleGroups, activeGroup, station, showcase } =
-          current.current;
+        const {
+          building,
+          visibleGroups,
+          activeGroup,
+          station,
+          showcase,
+          hubOperations,
+          live,
+        } = current.current;
         canvas.update(
           building,
           visibleGroups,
@@ -207,6 +220,8 @@ export function MacCampusViewport(props: Props) {
           station,
           showcase,
           Boolean(current.current.task),
+          hubOperations,
+          live,
         );
         setState("ready");
       })
@@ -225,7 +240,7 @@ export function MacCampusViewport(props: Props) {
       view.current = null;
       canvas.close();
     };
-  }, [props.groups, props.hubOperations]);
+  }, []);
 
   return (
     <div
@@ -239,7 +254,12 @@ export function MacCampusViewport(props: Props) {
           ? 0
           : props.visibleGroups.filter(({ route }) => route).length
       }
-      data-vehicle-count={props.building ? 0 : props.visibleGroups.length}
+      data-vehicle-count={
+        props.building
+          ? 0
+          : props.visibleGroups.filter(({ route }) => !props.live || !route)
+              .length
+      }
     >
       <div
         ref={host}
@@ -272,12 +292,16 @@ export function MacCampusViewport(props: Props) {
           if (picked?.cart) props.onGroup(picked.cart);
           if (picked?.building) props.onBuilding(picked.building);
           if (picked?.station) props.onStation(picked.station);
+          if (picked?.outside) props.onOutside();
         }}
       />
       {state !== "ready" && (
         <img
           className="mac-campus-poster"
           src={fallbackImages[props.building ?? "overview"]}
+          onClick={
+            state === "fallback" && props.building ? props.onOutside : undefined
+          }
           alt={
             props.building
               ? campusBuildings[props.building].label + "剖切"
@@ -304,15 +328,20 @@ export function MacCampusViewport(props: Props) {
         !props.showcase &&
         (props.task
           ? stop && (
-              <span
+              <button
+                type="button"
                 ref={(el) =>
                   marker("waiting-" + props.task?.waitingBuilding, el)
                 }
                 className="mac-campus-vehicle-tag"
-                data-waiting={Boolean(props.task.waiting)}
+                data-waiting
+                onClick={() => {
+                  if (props.task?.waitingBuilding)
+                    props.onBuilding(props.task.waitingBuilding);
+                }}
               >
                 {stop.label} · 等待
-              </span>
+              </button>
             )
           : props.visibleGroups.map((group) => {
               const quantity =
@@ -361,24 +390,17 @@ export function MacCampusViewport(props: Props) {
               data-building={id}
               style={{ left: points[id].x + "%", top: points[id].y + "%" }}
               data-visited={
-                Boolean(
-                  props.task &&
-                  !props.task.finished &&
-                  props.task.buildings.includes(id),
-                ) || undefined
+                Boolean(props.task && props.task.buildings.includes(id)) ||
+                undefined
               }
               data-waiting={
-                Boolean(
-                  props.task?.waiting && props.task.waitingBuilding === id,
-                ) || undefined
+                Boolean(props.task?.waitingBuildings.has(id)) || undefined
               }
               aria-label={"查看" + campusBuildings[id].label + "剖切"}
               onClick={() => props.onBuilding(id)}
             >
               {campusBuildings[id].label}
-              {!stop &&
-                props.task?.waiting &&
-                props.task.waitingBuilding === id && <span>等待</span>}
+              {props.task?.waitingBuildings.has(id) && <span>等待</span>}
             </button>
           ))}
       {state === "ready" &&
@@ -399,7 +421,8 @@ export function MacCampusViewport(props: Props) {
           })
           .map(({ id, label }) => {
             const operation = props.hubOperations[id];
-            const status = operation && hubEquipmentStatus[operation.state];
+            const status =
+              operation && hubEquipmentStatus(operation.state, props.live);
             return (
               <button
                 key={id}

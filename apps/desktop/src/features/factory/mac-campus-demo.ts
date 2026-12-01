@@ -1,15 +1,15 @@
-import type { TaskDetail } from "./factory-model";
+import type { CampusTaskDetail } from "./mac-campus-trace";
 
-// 离线预览只使用这两条记录。接入中台时替换数据来源并删除本文件。
+// 离线预览使用明确标为示例的数据。
 const plan = {
   id: "demo-plan",
   version: 1,
   state: "created",
-  created_at: "",
+  created_at: "2026-11-30T08:00:00Z",
   plan: {},
 };
 
-export const campusDemoTasks: readonly TaskDetail[] = [
+export const campusDemoTasks: readonly CampusTaskDetail[] = [
   {
     task: {
       id: "demo-waiting",
@@ -17,12 +17,22 @@ export const campusDemoTasks: readonly TaskDetail[] = [
       state: "awaiting_user_input",
       source_system: "qizhi_desktop",
       acceptance_mode: "manual",
-      created_at: "",
-      updated_at: "",
+      created_at: "2026-11-30T07:30:00Z",
+      updated_at: "2026-11-30T08:05:00Z",
     },
     planSummary: null,
     plans: [plan],
-    nodes: [],
+    nodes: [
+      {
+        id: "demo-confirm-channel",
+        plan_id: plan.id,
+        node_key: "confirm-channel",
+        node_type: "human_interaction",
+        display_title: "确认发布渠道",
+        state: "awaiting_user_input",
+        created_at: "2026-11-30T08:04:00Z",
+      },
+    ],
     attempts: [],
     activities: [],
     artifacts: [],
@@ -30,6 +40,8 @@ export const campusDemoTasks: readonly TaskDetail[] = [
     interactions: [
       {
         id: "demo-channel",
+        taskNodeId: "demo-confirm-channel",
+        requestedAt: "2026-11-30T08:05:00Z",
         title: "需要确认发布渠道",
         prompt: "请确认说明页用于官网还是客户工作台。",
         state: "pending",
@@ -43,8 +55,8 @@ export const campusDemoTasks: readonly TaskDetail[] = [
       state: "accepted",
       source_system: "api",
       acceptance_mode: "manual",
-      created_at: "",
-      updated_at: "",
+      created_at: "2026-11-30T07:00:00Z",
+      updated_at: "2026-11-30T08:45:00Z",
     },
     planSummary: null,
     plans: [plan],
@@ -54,6 +66,7 @@ export const campusDemoTasks: readonly TaskDetail[] = [
         plan_id: plan.id,
         node_key: "weekly-report",
         state: "succeeded",
+        updated_at: "2026-11-30T08:40:00Z",
       },
     ],
     attempts: [],

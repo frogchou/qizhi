@@ -1,5 +1,6 @@
 import { CurvePath, LineCurve3, QuadraticBezierCurve3, Vector3 } from "three";
 import layout from "./campus-assets/layout.json";
+import { campusRoadBetween } from "./mac-campus-roads";
 import {
   campusBuildings,
   type CampusBuilding,
@@ -28,7 +29,7 @@ export type CampusTrafficGroup = {
   members: TrafficMember[];
 };
 
-const stops: Partial<Record<CampusBuilding, CampusStop>> = {
+const stops = {
   hub: { label: "中台南门", position: [-2.55, 0, 7.64], heading: 0 },
   agents: {
     label: "协作入口",
@@ -40,20 +41,25 @@ const stops: Partial<Record<CampusBuilding, CampusStop>> = {
     position: [26.5, 0, 2],
     heading: -Math.PI / 2,
   },
-};
+} satisfies Partial<Record<CampusBuilding, CampusStop>>;
 export function campusTaskStop(task: CampusTask) {
-  if (task.waiting && !task.finished) return stops[task.waitingBuilding];
+  if (task.waiting && task.waitingBuilding && !task.finished)
+    return (stops as Partial<Record<CampusBuilding, CampusStop>>)[
+      task.waitingBuilding
+    ];
 }
 
 function campusRoad([from, to]: CampusRoute) {
   const roads = layout.roads;
-  if (from === "intake")
+  if (from === "intake" && to === "hub")
     return [
       ...roads["接待门廊 中心线"].slice().reverse(),
       ...roads["中台南门 中心线"],
     ];
-  if (from === "agents") return roads["成果送检 中心线"];
-  if (from === "output") return roads["退回接驳 中心线"];
+  if (from === "agents" && to === "output") return roads["成果送检 中心线"];
+  if (from === "output" && to === "agents") return roads["退回接驳 中心线"];
+  if (from !== "hub" || (to !== "agents" && to !== "output"))
+    return campusRoadBetween([from, to]);
   return [
     ...roads["中台东门至东环路 中心线"].slice(0, 3),
     ...(to === "agents"
@@ -101,6 +107,7 @@ export function campusLane(route: CampusRoute) {
 
 export function campusTraffic(
   records: readonly { id: string; goal: string; view: CampusTask }[],
+  roads: "demo" | "history" | "hidden" = "demo",
 ) {
   const groups = new Map<string, CampusTrafficGroup>();
   function add(
@@ -116,9 +123,9 @@ export function campusTraffic(
       current.members.push(member);
   }
   for (const { id, goal, view } of records) {
-    if (view.finished) continue;
+    if (view.finished && roads !== "history") continue;
     const member = { id, goal, status: view.status, waiting: view.waiting };
-    for (const route of view.routes) {
+    for (const route of roads === "hidden" ? [] : view.routes) {
       const [from, to] = route;
       add(
         {
@@ -140,7 +147,7 @@ export function campusTraffic(
       );
     }
     const stop = view.waiting && campusTaskStop(view);
-    if (stop)
+    if (stop && view.waitingBuilding)
       add(
         {
           id: "waiting-" + view.waitingBuilding,
@@ -155,3 +162,20 @@ export function campusTraffic(
   }
   return [...groups.values()];
 }
+
+// Layout is fixed. Build its meshes once and toggle them as snapshots change.
+const campusRoutes: CampusRoute[] = [
+  ["intake", "hub"],
+  ["hub", "agents"],
+  ["hub", "output"],
+  ["agents", "output"],
+  ["output", "agents"],
+];
+export const campusTrafficLayout = [
+  ...campusRoutes.map((route) => ({ id: route.join("-"), route, stop: null })),
+  ...Object.entries(stops).map(([building, stop]) => ({
+    id: "waiting-" + building,
+    route: null,
+    stop,
+  })),
+];

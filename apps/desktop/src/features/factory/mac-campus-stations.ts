@@ -92,7 +92,7 @@ export function stationHasTask(
 ) {
   switch (station.records) {
     case "waiting":
-      return Boolean(task.waiting && task.waitingBuilding === station.building);
+      return task.waitingBuildings.has(station.building);
     case "outputs":
       return task.outputs.some(({ building }) => building === station.building);
     case "stage":
@@ -111,31 +111,41 @@ export type HubEquipmentOperations = Readonly<
   Record<string, HubEquipmentOperation | undefined>
 >;
 
-export const hubEquipmentStatus: Record<HubEquipmentState, string> = {
+const hubStatus: Record<HubEquipmentState, string> = {
   running: "执行中 · 回放",
   waiting: "等待",
   idle: "空闲",
 };
 
-export function projectHubDemo(
+export function hubEquipmentStatus(state: HubEquipmentState, live: boolean) {
+  return live && state === "running" ? "编排中" : hubStatus[state];
+}
+
+export function projectHubOperations(
   tasks: readonly ReturnType<typeof projectCampusTask>[],
+  live = false,
 ): HubEquipmentOperations {
   // Use a recorded planning stage to demonstrate motion in the offline room.
   // The completed task itself stays completed in the order list and campus.
-  const replay = tasks.find(
-    (task) =>
-      task.finished && task.outputs.length && task.buildings.includes("hub"),
-  );
+  const replay = live
+    ? undefined
+    : tasks.find(
+        (task) =>
+          task.finished &&
+          task.outputs.length &&
+          task.buildings.includes("hub"),
+      );
+  const planning = live
+    ? tasks.filter((task) => task.planning).map(({ id }) => id)
+    : [];
+  if (replay) planning.push(replay.id);
   const waiting = tasks
-    .filter(
-      (task) =>
-        !task.finished && task.waiting && task.waitingBuilding === "hub",
-    )
+    .filter((task) => !task.finished && task.waitingBuildings.has("hub"))
     .map(({ id }) => id);
   return {
     dispatch: {
-      state: replay ? "running" : "idle",
-      taskIds: replay ? [replay.id] : [],
+      state: planning.length ? "running" : "idle",
+      taskIds: planning,
     },
     "hub-wait": {
       state: waiting.length ? "waiting" : "idle",

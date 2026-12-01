@@ -1,5 +1,5 @@
-import type { TaskDetail } from "./factory-model";
-import { activityArea, nodeArea, stateName } from "./factory-model";
+import { stateName } from "./factory-model";
+import { buildCampusTrace, type CampusTaskDetail } from "./mac-campus-trace";
 
 export const campusBuildings = {
   intake: { label: "需求接待大厅", position: [-26, 3.4, 3] },
@@ -13,119 +13,101 @@ export const campusBuildings = {
 export type CampusBuilding = keyof typeof campusBuildings;
 export type CampusRoute = [CampusBuilding, CampusBuilding];
 
-export function projectCampusTask(detail: TaskDetail) {
+export type CampusTaskCategory = "action" | "running" | "ended";
+
+const actionStates = new Set(["awaiting_user_input", "awaiting_review"]);
+const endedStates = new Set([
+  "accepted",
+  "succeeded",
+  "completed",
+  "cancelled",
+  "failed",
+  "planning_failed",
+  "interrupted",
+]);
+const runningStates = new Set([
+  "received",
+  "assembly_preparing",
+  "checking",
+  "planning",
+  "planned",
+  "running",
+  "stopping",
+  "ready_for_delivery",
+  "queued",
+]);
+
+export function campusTaskCategory(state: string): CampusTaskCategory {
+  if (actionStates.has(state)) return "action";
+  if (endedStates.has(state)) return "ended";
+  return "running";
+}
+
+export function campusTaskStatus(state: string): string {
+  return actionStates.has(state) ||
+    endedStates.has(state) ||
+    runningStates.has(state)
+    ? stateName(state)
+    : "状态待确认";
+}
+
+export function projectCampusTask(
+  detail: CampusTaskDetail,
+  trace = buildCampusTrace(detail),
+) {
   const { task } = detail;
-  const events = (detail.activities ?? []).map(activityArea);
-  const plans = detail.plans ?? [];
-  const attempts = new Set((detail.attempts ?? []).map((a) => a.task_node_id));
-  const nodes = (detail.nodes ?? []).filter(
-    (n) =>
-      attempts.has(n.id) ||
-      [
-        "running",
-        "leased",
-        "awaiting_user_input",
-        "succeeded",
-        "completed",
-        "failed",
-      ].includes(n.state),
+  const visited = new Set(
+    trace.steps.flatMap((step) =>
+      step.building && step.recorded ? [step.building] : [],
+    ),
   );
-  const nodeAreas = nodes.map((n) => nodeArea(n.capability));
-  const organized = plans.length > 0 || events.includes("control");
-  const ranAgents = events.includes("line") || nodeAreas.includes("line");
-  const usedAssets =
-    events.includes("assets") ||
-    nodeAreas.includes("assets") ||
-    Boolean(detail.inputs?.length);
-  const usedRuntime = events.includes("runtime") || attempts.size > 0;
+  const pending = trace.pending[0];
+  const waitingBuildings = new Set(
+    trace.pending.flatMap(({ building }) => (building ? [building] : [])),
+  );
+  const artifactBuildings = new Map(
+    trace.steps
+      .filter((step) => step.id.startsWith("artifact:"))
+      .map((step) => [step.id.slice(9), step.building]),
+  );
+  const delivery = detail.delivery;
   const outputs = [
-    ...(detail.artifacts ?? []).map((a) => ({
+    ...detail.artifacts.map((a) => ({
       id: a.id,
       title: a.fileName,
       revision: a.revision,
       body: null,
-      building:
-        nodes.find((node) => node.id === a.taskNodeId)?.capability ===
-        "knowledge.retrieve"
-          ? ("assets" as const)
-          : a.taskNodeId
-            ? ("agents" as const)
-            : ("output" as const),
+      artifactId: a.id,
+      mediaType: a.mediaType,
+      format: null,
+      building: artifactBuildings.get(a.id) ?? "output",
     })),
-    ...(detail.delivery?.answers ?? []).map((a, index) => ({
+    ...(delivery?.answers ?? []).map((a, index) => ({
       id: a.nodeKey + "-" + index,
       title: a.title,
-      revision: detail.delivery!.revisionNumber,
+      revision: delivery!.revisionNumber,
       body: a.body,
+      artifactId: null,
+      mediaType: null,
+      format: a.format,
       building: "output" as const,
     })),
   ];
-  const reachedOutput =
-    events.includes("quality") ||
-    events.includes("delivery") ||
-    nodeAreas.includes("quality") ||
-    Boolean(detail.acceptanceRounds?.length || detail.delivery) ||
-    ["awaiting_review", "accepted", "ready_for_delivery"].includes(task.state);
-  const buildings: CampusBuilding[] = ["intake"];
-  const routes: CampusRoute[] = [];
-  if (organized) {
-    buildings.push("hub");
-    routes.push(["intake", "hub"]);
-  }
-  if (ranAgents) {
-    buildings.push("agents");
-    if (organized) routes.push(["hub", "agents"]);
-  }
-  if (usedAssets) buildings.push("assets");
-  if (usedRuntime) buildings.push("runtime");
-  if (reachedOutput) {
-    buildings.push("output");
-    if (ranAgents) routes.push(["agents", "output"]);
-    else if (organized && detail.delivery) routes.push(["hub", "output"]);
-  }
-  const returnedPlans = new Set(
-    (detail.revisions ?? [])
-      .filter((r) => r.decision === "revise" && r.planVersion !== null)
-      .map((r) => plans.find((plan) => plan.version === r.planVersion)?.id),
-  );
-  if (
-    ranAgents &&
-    reachedOutput &&
-    nodes.some((n) => returnedPlans.has(n.plan_id))
-  )
-    routes.push(["output", "agents"]);
-
-  const interaction = detail.interactions?.find((item) =>
-    ["pending", "open", "awaiting_user_input"].includes(item.state),
-  );
-  const waiting =
-    task.state === "awaiting_user_input"
-      ? interaction?.prompt || "等待补充信息，原因未记录"
-      : task.state === "awaiting_review"
-        ? "等待人工验收"
-        : null;
   return {
     id: task.id,
-    finished: [
-      "accepted",
-      "succeeded",
-      "completed",
-      "cancelled",
-      "failed",
-      "planning_failed",
-      "interrupted",
-    ].includes(task.state),
-    buildings,
-    routes,
+    planning: task.state === "planning",
+    finished: campusTaskCategory(task.state) === "ended",
+    buildings: (Object.keys(campusBuildings) as CampusBuilding[]).filter((id) =>
+      visited.has(id),
+    ),
+    routes: trace.routes,
     outputs,
-    nodes,
-    waiting,
-    waitingBuilding: (task.state === "awaiting_review"
-      ? "output"
-      : ranAgents
-        ? "agents"
-        : "hub") as CampusBuilding,
+    nodes: detail.nodes,
+    waiting: pending?.prompt ?? null,
+    waitingBuilding:
+      trace.pending.find((item) => item.building)?.building ?? null,
+    waitingBuildings,
     source: stateName(task.source_system),
-    status: stateName(task.state),
+    status: campusTaskStatus(task.state),
   };
 }
