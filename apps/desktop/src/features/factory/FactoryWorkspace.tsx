@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { FeedbackNotice } from "../../components/FeedbackNotice";
 import { FactoryPage } from "./FactoryPage";
 import { useFactoryMode } from "./factory-client";
@@ -5,19 +6,38 @@ import { LiveFactoryPage } from "./LiveFactoryPage";
 import type { FactoryNavigationTarget } from "./factory-model";
 import { prepareAgentUpgrade, type UpgradeEntry } from "./assembly-model";
 
-export function FactoryWorkspace({
+const MacCampus = __QIZHI_MAC_CAMPUS__
+  ? lazy(() => import("./MacFactoryCampus"))
+  : null;
+
+type FactoryWorkspaceProps = {
+  active: boolean;
+  desktopPlatform?: "macos" | "windows";
+  initialTarget?: FactoryNavigationTarget;
+  onOpenKnowledge: () => void;
+  onOpenSettings: () => void;
+  onOpenDraft: (endpoint: string, entry: UpgradeEntry) => void;
+};
+
+export function FactoryWorkspace(props: FactoryWorkspaceProps) {
+  if (MacCampus && props.desktopPlatform === "macos" && !props.initialTarget) {
+    if (!props.active) return null;
+    return (
+      <Suspense fallback={<p role="status">正在载入园区…</p>}>
+        <MacCampus />
+      </Suspense>
+    );
+  }
+  return <ConnectedFactoryWorkspace {...props} />;
+}
+
+function ConnectedFactoryWorkspace({
   active,
   initialTarget,
   onOpenKnowledge,
   onOpenSettings,
   onOpenDraft,
-}: {
-  active: boolean;
-  initialTarget?: FactoryNavigationTarget;
-  onOpenKnowledge: () => void;
-  onOpenSettings: () => void;
-  onOpenDraft: (endpoint: string, entry: UpgradeEntry) => void;
-}) {
+}: FactoryWorkspaceProps) {
   const connection = useFactoryMode();
   if (connection.mode === "demo")
     return <FactoryPage active={active} onOpenKnowledge={onOpenKnowledge} />;

@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+pub(crate) mod campus_preview;
 mod connection;
 mod download;
 pub(crate) use download::suggested_name;
