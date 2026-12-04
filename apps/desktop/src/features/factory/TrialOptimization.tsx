@@ -1,8 +1,15 @@
-import { useEffect, useId } from "react";
+import { useEffect, useId, useState } from "react";
 import { FeedbackNotice, useFeedback } from "../../components/FeedbackNotice";
-import { Badge } from "./FactoryControls";
+import { Badge, ReadNotice } from "./FactoryControls";
+import { CaseCheckboxes } from "./FixedCaseSelection";
+import { fixedCases } from "./CandidateCriteria";
+import { useFactoryRead } from "./factory-feed";
 import {
   pendingOperation,
+  draftPath,
+  type TrialCaseOptions,
+  type CaseSelection,
+  type CandidateSource,
   type AssemblyDraft,
   type AssemblyOperation,
   type AssemblyRun,
@@ -24,6 +31,7 @@ export type OptimizationActions = {
     revision: number,
     feedback: string,
     reviewId?: string | null,
+    caseOptions?: TrialCaseOptions,
   ) => void;
   open: (source: OptimizationSource, receipt: OptimizationReceipt) => void;
 };
@@ -107,6 +115,28 @@ export function TrialOptimization({
 }) {
   const notify = useFeedback();
   const hint = useId();
+  const [openCases, setOpenCases] = useState(false);
+  const [selection, setSelection] = useState<CaseSelection>();
+  const [promote, setPromote] = useState(false);
+  const [name, setName] = useState("");
+  const expectations = candidate.config.criteria.length
+    ? candidate.config.criteria
+    : [candidate.config.description].filter(Boolean);
+  const [expectation, setExpectation] = useState(expectations[0] ?? "");
+  const read = useFactoryRead<CandidateSource>(
+    draft.supportsFixedCaseSelection && openCases
+      ? `${draftPath(draft.id)}/candidates/${encodeURIComponent(candidate.id)}/source`
+      : null,
+    0,
+  );
+  const cases = fixedCases(read.data);
+  const retain = draft.supportsFixedCaseSelection && promote;
+  const caseOptions: TrialCaseOptions = {
+    ...(draft.supportsFixedCaseSelection && selection
+      ? { fixedCaseSelection: selection }
+      : {}),
+    ...(retain ? { promoteFixedCase: { name: name.trim(), expectation } } : {}),
+  };
   useEffect(() => () => notify(null), [notify, feedback, dirty]);
   const source = {
     draftId: draft.id,
@@ -148,6 +178,71 @@ export function TrialOptimization({
   const text = feedback.trim();
   return (
     <div className="studio-trial-optimization">
+      {draft.supportsFixedCaseSelection && (
+        <details
+          className="assembly-disclosure"
+          open={openCases}
+          onToggle={(e) => setOpenCases(e.currentTarget.open)}
+        >
+          <summary>优化时的固定用例设置</summary>
+          {openCases && (
+            <>
+              <ReadNotice read={read} />
+              {read.data &&
+                (cases ? (
+                  <CaseCheckboxes
+                    baseline={{
+                      candidateId: candidate.id,
+                      packageDigest: candidate.packageDigest,
+                      version: candidate.version,
+                      cases,
+                    }}
+                    disabled={waiting || actions.submitting}
+                    selection={selection}
+                    onChange={setSelection}
+                  />
+                ) : (
+                  <p className="live-subtle">无法读取此版本的固定用例。</p>
+                ))}
+              <label>
+                <input
+                  type="checkbox"
+                  disabled={
+                    waiting || actions.submitting || !expectations.length
+                  }
+                  checked={promote}
+                  onChange={(e) => setPromote(e.target.checked)}
+                />{" "}
+                把本次场景保留为新版固定用例
+              </label>
+              {promote && (
+                <>
+                  <label className="assembly-field">
+                    用例名称
+                    <input
+                      maxLength={180}
+                      value={name}
+                      placeholder="填写可复用的场景名称，请省略地址、账号和凭据"
+                      onChange={(e) => setName(e.target.value)}
+                    />
+                  </label>
+                  <label className="assembly-field">
+                    对应的用户期望
+                    <select
+                      value={expectation}
+                      onChange={(e) => setExpectation(e.target.value)}
+                    >
+                      {expectations.map((c, i) => (
+                        <option key={i}>{c}</option>
+                      ))}
+                    </select>
+                  </label>
+                </>
+              )}
+            </>
+          )}
+        </details>
+      )}
       <div className="studio-actions">
         <button
           type="button"
@@ -157,7 +252,14 @@ export function TrialOptimization({
           onClick={() => {
             onKeepSelection();
             if (blocked) return notify(blocked, "info");
-            if (!text && needsFeedback) {
+            if (retain && (!name.trim() || !expectation)) {
+              setOpenCases(true);
+              return notify(
+                "请填写可复用的场景名称并选择对应的用户期望。",
+                "info",
+              );
+            }
+            if (!text && needsFeedback && !retain && !selection) {
               onNeedFeedback();
               return notify(
                 "请填写希望改进的内容，再按本次测试反馈优化。",
@@ -165,7 +267,15 @@ export function TrialOptimization({
               );
             }
             notify(null);
-            actions.submit(source, draft.revision, text, run.reviewId);
+            if (Object.keys(caseOptions).length)
+              actions.submit(
+                source,
+                draft.revision,
+                text,
+                run.reviewId,
+                caseOptions,
+              );
+            else actions.submit(source, draft.revision, text, run.reviewId);
           }}
         >
           根据反馈优化

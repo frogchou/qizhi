@@ -225,6 +225,7 @@ export function FactoryDelivery({
       return artifact ? [artifact] : [];
     });
   const deliverables = files(delivery.artifactIds);
+  const previous = files(delivery.previousArtifactIds ?? []);
   const supporting = files(
     delivery.supportingArtifactIds.filter(
       (id) => !delivery.artifactIds.includes(id),
@@ -305,6 +306,17 @@ export function FactoryDelivery({
           <DeliveryFiles
             taskId={detail.task.id}
             artifacts={supporting}
+            busy={action.busy}
+            onDownload={onDownload}
+          />
+        </details>
+      )}
+      {previous.length > 0 && (
+        <details className="live-delivery-records">
+          <summary>以往修订的交付文件（{previous.length}）</summary>
+          <DeliveryFiles
+            taskId={detail.task.id}
+            artifacts={previous}
             busy={action.busy}
             onDownload={onDownload}
           />

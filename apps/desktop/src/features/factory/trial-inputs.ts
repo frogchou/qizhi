@@ -5,6 +5,7 @@ import {
 } from "./FactoryAttachments";
 
 type TrialInputs = {
+  trialMode: "standalone" | "test_transaction";
   goal: string;
   input: string;
   selectedRun: string;
@@ -12,6 +13,7 @@ type TrialInputs = {
   attachments: AttachmentSelection;
 };
 const empty: TrialInputs = {
+  trialMode: "standalone",
   goal: "",
   input: "",
   selectedRun: "",

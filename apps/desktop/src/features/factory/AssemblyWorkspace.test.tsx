@@ -13,23 +13,26 @@ import { factoryApi } from "./factory-client";
 
 afterEach(() => vi.restoreAllMocks());
 
-it("edits the saved business criteria from the assistant and generates against the acknowledged revision", async () => {
+it("generates from an existing draft without asking for stage or evidence settings", async () => {
   const draft: AssemblyDraft = {
-    id: "criteria-draft",
+    id: "simple-draft",
+    supportsFixedCaseSelection: true,
+    baseRelease: { agentId: "quote", version: "1.0.0" },
+    supportsPartialResourceSelections: true,
     revision: 5,
     description: "核对两份报价",
-    config: { ...emptyConfig(), criteria: ["列出差异"] },
+    config: {
+      ...emptyConfig(),
+      criteria: ["列出差异"],
+      criterionPolicies: [{ stage: "submit" }],
+    },
     messages: [],
     candidates: [],
     operations: [],
     runs: [],
   };
-  let releaseRead: () => void = () => {};
-  const delayedRead = new Promise<void>((resolve) => {
-    releaseRead = resolve;
-  });
   vi.spyOn(factoryApi, "get").mockImplementation(async (path) => {
-    if (path === assemblies) return { items: [structuredClone(draft)] };
+    if (path === assemblies) return { items: [draft] };
     if (path === assemblies + "/options")
       return {
         skills: [],
@@ -38,81 +41,147 @@ it("edits the saved business criteria from the assistant and generates against t
         datasets: [],
         connection: { status: "connected" },
       };
-    if (path === draftPath(draft.id)) {
-      if (draft.revision > 6) await delayedRead;
-      return structuredClone(draft);
-    }
+    if (path === draftPath(draft.id)) return draft;
+    if (path === draftPath(draft.id) + "/fixed-case-baseline")
+      return {
+        baseline: {
+          candidateId: "source-build",
+          version: "1.0.0",
+          packageDigest: "base-digest",
+          cases: [{ name: "原版容器统计", required: true }],
+        },
+      };
     throw Error("unexpected read " + path);
   });
   const post = vi
     .spyOn(factoryApi, "post")
     .mockImplementation(async (path, body) => {
-      if (path.endsWith("/generate")) return { id: "fresh-generation" };
-      if (path !== draftPath(draft.id) + "/save")
-        throw Error("unexpected write " + path);
-      const edit = body as {
-        revision: number;
-        config: AssemblyDraft["config"];
-      };
-      if (draft.revision !== edit.revision) throw Error("revision conflict");
-      draft.config = structuredClone(edit.config);
-      draft.revision++;
-      return structuredClone(draft);
+      if (path.endsWith("/save")) {
+        const config = (body as { config: AssemblyDraft["config"] }).config;
+        expect(config).not.toHaveProperty("criterionPolicies");
+        expect(config).not.toHaveProperty("skills");
+        expect(config.criteria).toEqual(["列出差异"]);
+        return {
+          ...draft,
+          revision: 6,
+          config: { ...draft.config, ...config },
+        };
+      }
+      if (path.endsWith("/generate")) return { id: "new-generation" };
+      throw Error("unexpected write " + path);
     });
-  const props = {
-    active: true,
-    endpoint: "criteria-regression",
-    revision: 0,
-    connection: "live" as const,
-    entry: { kind: "assembly" as const, draftId: draft.id },
-    onChange: vi.fn(),
-    onSettings: vi.fn(),
-    onTask: vi.fn(),
-    onNewTask: vi.fn(),
-  };
-  const view = render(<AssemblyWorkspace {...props} />);
-  const field = await screen.findByDisplayValue("列出差异");
-  const assistant = screen.getByRole("region", { name: /装配助手/ });
-  fireEvent.click(within(assistant).getByRole("button", { name: /验收条件/ }));
-  await waitFor(() => expect(field).toHaveFocus());
-  const criteria = screen.getByRole("region", { name: "草稿验收条件" });
-  expect(within(criteria).getByRole("textbox")).toBe(field);
-  expect(criteria).toHaveTextContent("已保存 1 项");
-  fireEvent.change(field, { target: { value: "保留原价\n列出差异金额" } });
-  expect(criteria).toHaveTextContent("验收条件有未保存的修改");
-  expect(within(criteria).getByRole("list")).toHaveTextContent("列出差异");
-  draft.config = {
-    ...draft.config,
-    workflow: "另一处保存的工作流程",
-    criteria: ["交付价差表"],
-  };
-  draft.revision++;
-  view.rerender(<AssemblyWorkspace {...props} revision={1} />);
-  const merge = await screen.findByRole("button", { name: "合并我的改动" });
-  expect(within(criteria).getByRole("list")).toHaveTextContent("交付价差表");
-  expect(field).toHaveValue("保留原价\n列出差异金额");
-  const save = screen.getByRole("button", { name: "保存修改" });
-  expect(save).toBeDisabled();
-  fireEvent.click(merge);
-  expect(field).toHaveValue("保留原价\n列出差异金额\n交付价差表");
-  fireEvent.click(save);
-  fireEvent.click(save);
-  await waitFor(() => expect(criteria).toHaveTextContent("已保存 3 项"));
-  expect(field).toHaveValue("保留原价\n列出差异金额\n交付价差表");
-  expect(save).toBeDisabled();
-  expect(draft.config.workflow).toBe("另一处保存的工作流程");
-  expect(
-    post.mock.calls.filter(([path]) => path.endsWith("/save")),
-  ).toHaveLength(1);
+  render(
+    <AssemblyWorkspace
+      active
+      endpoint="assistant-regression"
+      revision={0}
+      connection="live"
+      entry={{ kind: "assembly", draftId: draft.id }}
+      onChange={vi.fn()}
+      onSettings={vi.fn()}
+      onTask={vi.fn()}
+      onNewTask={vi.fn()}
+    />,
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "生成智能体" })).toBeEnabled(),
+  );
+  expect(screen.queryByRole("region", { name: "草稿验收条件" })).toBeNull();
+  expect(screen.queryByRole("combobox", { name: "适用阶段" })).toBeNull();
+  fireEvent.change(screen.getByRole("textbox", { name: "智能体职责" }), {
+    target: { value: "比较报价单" },
+  });
+  fireEvent.click(screen.getByText("管理下版继承用例"));
+  const inherited = await screen.findByRole("checkbox", {
+    name: /原版容器统计/,
+  });
+  fireEvent.click(inherited);
   fireEvent.click(screen.getByRole("button", { name: "生成智能体" }));
   await waitFor(() =>
     expect(post).toHaveBeenLastCalledWith(
       draftPath(draft.id) + "/generate",
-      expect.objectContaining({ revision: 7 }),
+      expect.objectContaining({
+        revision: 6,
+        fixedCaseSelection: {
+          candidateId: "source-build",
+          packageDigest: "base-digest",
+          keepNames: [],
+        },
+      }),
     ),
   );
-  releaseRead();
 });
+
+it.each(["automatic", "selected", "cleared"])(
+  "sends only explicitly chosen resource groups when creating a package (%s)",
+  async (choice) => {
+    vi.spyOn(factoryApi, "get").mockImplementation(async (path) => {
+      if (path === assemblies) return { items: [] };
+      if (path === assemblies + "/options")
+        return {
+          skills: [{ id: "reader", label: "资料读取" }],
+          datasets: [],
+          mcpTools: [],
+          capabilities: [],
+          connection: { status: "connected" },
+        };
+      return {
+        id: "new-pack",
+        revision: 1,
+        description: "整理资料",
+        config: emptyConfig(),
+        messages: [],
+        operations: [],
+        candidates: [],
+        runs: [],
+      };
+    });
+    const post = vi
+      .spyOn(factoryApi, "post")
+      .mockResolvedValue({ id: "new-pack", revision: 1 });
+    render(
+      <AssemblyWorkspace
+        active
+        endpoint={"new-resource-" + choice}
+        revision={0}
+        connection="live"
+        onChange={vi.fn()}
+        onSettings={vi.fn()}
+        onTask={vi.fn()}
+        onNewTask={vi.fn()}
+      />,
+    );
+    const toggle = await screen.findByRole("button", {
+      name: /企业精选 Skill/,
+    });
+    if (choice !== "automatic") {
+      fireEvent.click(toggle);
+      const skill = screen.getByRole("checkbox", { name: /资料读取/ });
+      fireEvent.click(skill);
+      if (choice === "cleared") fireEvent.click(skill);
+    }
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "给装配助手的消息" }),
+      { target: { value: "整理资料" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "一键装配" }));
+    await waitFor(() =>
+      expect(post.mock.calls.some(([path]) => path === assemblies)).toBe(true),
+    );
+    const body = post.mock.calls.find(([path]) => path === assemblies)![1] as {
+      config?: Partial<AssemblyDraft["config"]>;
+    };
+    expect(body.config?.datasetIds).toBeUndefined();
+    expect(body.config?.mcpTools).toBeUndefined();
+    expect(body.config?.skills).toEqual(
+      choice === "automatic"
+        ? undefined
+        : choice === "selected"
+          ? ["reader"]
+          : [],
+    );
+  },
+);
 
 it.each([true, false])(
   "keeps a legacy declaration read-only and migrates only an explicit choice on a compatible service (%s)",
@@ -304,11 +373,6 @@ it("shows real editable versions and keeps the editor usable after a conflict or
   expect(selector).not.toHaveTextContent(/草稿|修订|v37|v104/);
   fireEvent.change(selector, { target: { value: draft.id } });
   expect(await screen.findByText("核对交付日")).toBeVisible();
-  const criteria = screen.getByRole("textbox", {
-    name: "验收条件（每行一项）",
-  });
-  fireEvent.change(criteria, { target: { value: "核对交付日" } });
-  fireEvent.change(criteria, { target: { value: "" } });
   expect(screen.getByRole("button", { name: "保存修改" })).toBeDisabled();
   const goal = screen.getByRole("textbox", { name: "智能体职责" });
   const history = screen.getByText("生成与助手记录");

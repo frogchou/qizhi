@@ -30,7 +30,7 @@ fn migrates_a_fresh_database_and_upserts_one_file_identity() {
     repository.upsert(&record).expect("first upsert succeeds");
     repository.upsert(&record).expect("second upsert succeeds");
 
-    assert_eq!(database.schema_version().expect("schema version reads"), 17);
+    assert_eq!(database.schema_version().expect("schema version reads"), 18);
     assert_eq!(repository.count().expect("record count reads"), 1);
 
     let _ = std::fs::remove_file(path);
@@ -75,10 +75,41 @@ fn migrates_existing_database_to_the_ntfs_index_schema() {
     let path = temporary_database_path("ntfs-index");
     let database = Database::open(&path).expect("database opens");
 
-    assert_eq!(database.schema_version().expect("schema version"), 17);
+    assert_eq!(database.schema_version().expect("schema version"), 18);
 
     drop(database);
     let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn upgrading_from_17_keeps_the_factory_connection_and_starts_assembly_unconfigured() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("release-0.1.19.sqlite");
+    drop(Database::open(&path).unwrap());
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "DROP TABLE assembly_connection;
+         DELETE FROM schema_migrations WHERE version = 18;
+         INSERT INTO factory_connection (id, mode, endpoint, credential_reference)
+         VALUES (1, 'live', 'https://factory.example', 'qizhi/factory/existing');",
+    )
+    .unwrap();
+    drop(conn);
+
+    let upgraded = Database::open(&path).unwrap();
+    assert_eq!(upgraded.schema_version().unwrap(), 18);
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let (endpoint, reference, assembly_rows): (String, String, i64) = conn
+        .query_row(
+            "SELECT endpoint, credential_reference, (SELECT count(*) FROM assembly_connection)
+             FROM factory_connection WHERE id = 1 AND mode = 'live'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(endpoint, "https://factory.example");
+    assert_eq!(reference, "qizhi/factory/existing");
+    assert_eq!(assembly_rows, 0);
 }
 
 #[test]
@@ -143,5 +174,5 @@ fn basket_upgrade_preserves_existing_codex_handoffs_and_foreign_keys() {
         .unwrap();
     assert_eq!(references, 0);
     drop(reopened);
-    assert_eq!(Database::open(&path).unwrap().schema_version().unwrap(), 17);
+    assert_eq!(Database::open(&path).unwrap().schema_version().unwrap(), 18);
 }

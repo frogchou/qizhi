@@ -163,7 +163,7 @@ describe("factory contextual help catalogue", () => {
     );
     expect(screen.getByText(/本地服务运行时/)).toBeVisible();
     expect(
-      screen.getByRole("button", { name: "解释：智能体版本" }),
+      screen.getByRole("button", { name: "解释：智能体包版本" }),
     ).toBeVisible();
     unmount();
 

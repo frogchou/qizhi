@@ -17,6 +17,7 @@ import {
   type ImportReceipt,
   type ProjectImport,
 } from "./assembly-project-files";
+import { DraftCasePicker } from "./FixedCaseSelection";
 import { AssemblyTrials } from "./AssemblyTrials";
 import {
   OptimizationProgress,
@@ -36,9 +37,11 @@ import {
   runtimeNativeLabel,
   pendingOperation,
   useRequestId,
+  type CaseSelection,
   type AssemblyConfig,
   type AssemblyDraft,
   type AssemblyOptions,
+  type ResourceSelection,
   type DraftSummary,
   type FocusedOptimization,
   type OptimizationReceipt,
@@ -49,10 +52,21 @@ import { factoryMessage, when, type OpenTask } from "./factory-model";
 import "./assembly.css";
 import "./assembly-studio.css";
 
-type Edit = { config: AssemblyConfig; base: DraftSummary };
+const resourceGroups = [
+  "skills",
+  "mcpTools",
+  "datasetIds",
+  "capabilities",
+] as const;
+
+type Edit = {
+  config: AssemblyConfig;
+  base: DraftSummary;
+  resources?: Partial<ResourceSelection>;
+};
 type Reply = {
   text: string;
-  delivery?: { requestId: string; revision: number };
+  delivery?: { requestId: string; revision: number; caseSelection?: string };
 };
 // Keep unsent fields separate when the user switches between control planes.
 const sessionEdits = new Map<
@@ -95,7 +109,10 @@ function changedFields(config: AssemblyConfig, base: AssemblyConfig) {
   );
 }
 function withEdit(edits: Record<string, Edit>, id: string, edit: Edit) {
-  if (JSON.stringify(edit.config) !== JSON.stringify(edit.base.config))
+  if (
+    edit.resources ||
+    JSON.stringify(edit.config) !== JSON.stringify(edit.base.config)
+  )
     return { ...edits, [id]: edit };
   if (!edits[id]) return edits;
   const remaining = { ...edits };
@@ -104,27 +121,13 @@ function withEdit(edits: Record<string, Edit>, id: string, edit: Edit) {
 }
 function mergeManual(edit: Edit, current: DraftSummary): Edit {
   const changes = changedFields(edit.config, edit.base.config);
-  if (
-    changes.criteria &&
-    edit.base.config.criteria.join("\n") !== current.config.criteria.join("\n")
-  ) {
-    const base = new Set(edit.base.config.criteria);
-    const remote = new Set(current.config.criteria);
-    const local = edit.config.criteria
-      .map((line) => line.trim())
-      .filter(Boolean);
-    changes.criteria = [
-      ...new Set([
-        ...local.filter((line) => !base.has(line) || remote.has(line)),
-        ...current.config.criteria.filter((line) => !base.has(line)),
-      ]),
-    ];
-  }
   return {
     base: current,
+    resources: edit.resources,
     config: {
       ...current.config,
       ...changes,
+      ...edit.resources,
     },
   };
 }
@@ -159,7 +162,6 @@ export function AssemblyWorkspace({
     );
   const paneId = useId();
   const studio = useRef<HTMLElement>(null);
-  const criteriaField = useRef<HTMLTextAreaElement>(null);
   const detailBack = useRef<HTMLButtonElement>(null);
   const [tab, setTab] = useState<StudioTab>("assemble"),
     [visited, setVisited] = useState({ manage: false, test: false }),
@@ -183,6 +185,9 @@ export function AssemblyWorkspace({
     ),
     [tick, setTick] = useState(0),
     [listTick, refreshList] = useState(0);
+  const [caseChoices, setCaseChoices] = useState<Record<string, CaseSelection>>(
+    {},
+  );
   const trialForms = useTrialInputs();
   const [focusedOptimization, setFocusedOptimization] =
     useState<FocusedOptimization | null>(null);
@@ -220,12 +225,6 @@ export function AssemblyWorkspace({
         : (latest ?? fresh),
     buffer = edits[id],
     edit = buffer ?? current;
-  const criteriaText =
-    buffer &&
-    buffer.config.criteria.join("\n") !== buffer.base.config.criteria.join("\n")
-      ? buffer.config.criteria.join("\n")
-      : current.config.criteria.join("\n");
-  const unsavedCriteria = criteriaText !== current.config.criteria.join("\n");
   const useRuntimeNative =
     edit.config.useRuntimeNative ??
     (!id && options.data?.runtimeNative ? true : undefined);
@@ -288,13 +287,6 @@ export function AssemblyWorkspace({
       .getElementById(paneId + "-tab-" + next)
       ?.focus({ preventScroll: true });
   }
-  function openCriteria() {
-    if (tab === "assemble") criteriaField.current?.focus();
-    else {
-      navigate("assemble");
-      requestAnimationFrame(() => criteriaField.current?.focus());
-    }
-  }
   function panelProps(value: StudioTab) {
     return {
       role: "tabpanel",
@@ -329,13 +321,18 @@ export function AssemblyWorkspace({
   function config<K extends keyof AssemblyConfig>(
     key: K,
     value: AssemblyConfig[K],
+    resource?: keyof ResourceSelection,
   ) {
     setEdits((old) => {
       const base = old[id]?.base ?? current;
       const next = { ...(old[id]?.config ?? base.config), [key]: value };
       if (!id && key === "useRuntimeNative" && value === true)
         delete next.useRuntimeNative;
-      return withEdit(old, id, { config: next, base });
+      const resources =
+        resource && (!id || detail.data?.supportsPartialResourceSelections)
+          ? { ...old[id]?.resources, [resource]: next[resource] }
+          : old[id]?.resources;
+      return withEdit(old, id, { config: next, base, resources });
     });
   }
   async function save(
@@ -361,12 +358,19 @@ export function AssemblyWorkspace({
     const editedConfig = {
       ...edit.config,
       ...(useRuntimeNative !== undefined && { useRuntimeNative }),
-      criteria: edit.config.criteria.map((c) => c.trim()).filter(Boolean),
     };
+    // A historical draft can still include the retired per-condition settings.
+    delete editedConfig.criterionPolicies;
     if (useRuntimeNative !== undefined) delete editedConfig.nativeSkills;
-    const savedConfig = id
-      ? editedConfig
+    const savedConfig: Partial<AssemblyConfig> = id
+      ? { ...editedConfig }
       : changedFields(editedConfig, fresh.config);
+    // A missing group delegates its selection to the assembler. An explicit [] clears it.
+    if (id && detail.data?.supportsPartialResourceSelections) {
+      for (const group of resourceGroups) delete savedConfig[group];
+    }
+    Object.assign(savedConfig, buffer?.resources);
+
     const result = await factoryApi.post<DraftSummary>(
       id ? `${draftPath(id)}/save` : assemblies,
       {
@@ -443,10 +447,12 @@ export function AssemblyWorkspace({
         const saved = await save(text);
         const body = {
           revision: saved.revision,
+          ...(caseSelection ? { fixedCaseSelection: caseSelection } : {}),
           ...(text ? { message: text, generateWhenReady: true } : {}),
         };
         const requestId = text
-          ? reply?.delivery?.revision === saved.revision
+          ? reply?.delivery?.revision === saved.revision &&
+            reply.delivery.caseSelection === JSON.stringify(caseSelection)
             ? reply.delivery.requestId
             : crypto.randomUUID()
           : request.forPayload([saved.id, kind, body]);
@@ -455,7 +461,11 @@ export function AssemblyWorkspace({
             ...old,
             [saved.id]: {
               ...reply,
-              delivery: { requestId, revision: saved.revision },
+              delivery: {
+                requestId,
+                revision: saved.revision,
+                caseSelection: JSON.stringify(caseSelection),
+              },
             },
           }));
         const receipt = await factoryApi.post<{ id: string }>(
@@ -508,21 +518,42 @@ export function AssemblyWorkspace({
     edit.config.capabilities.length +
     edit.config.datasetIds.length;
   const canSubmit = writable && !conflict && !waiting;
-  const canGenerate = canSubmit && hasDescription;
+  const pendingRequirement = detail.data?.suggestions?.pendingRequirement;
+  const canGenerate = canSubmit && hasDescription && !pendingRequirement;
+  const partialOperations = new Set(
+    detail.data?.messages
+      .filter(
+        (message) =>
+          message.role === "assistant" && message.outcome === "partial",
+      )
+      .map((message) => message.operationId),
+  );
   const loadingDraft = Boolean(id && !detail.data);
   const actionsLocked = action.busy || archived || loadingDraft;
   const versions = editableVersionOptions(
-    (list.data?.items ?? []).map((draft) => ({
-      ...draft,
-      config:
-        tab === "test"
-          ? draft.config
-          : (edits[draft.id]?.config ?? draft.config),
-    })),
+    (list.data?.items ?? []).map((draft) => {
+      const saved =
+        draft.id === id && latest && latest.revision >= draft.revision
+          ? latest.config
+          : draft.config;
+      return {
+        ...draft,
+        config: tab === "test" ? saved : (edits[draft.id]?.config ?? saved),
+      };
+    }),
     tab === "test" ? "" : "编辑中",
   );
   const newVersion = edits[""]?.config;
   const head = workspaceBuild(detail.data);
+  const caseKey = JSON.stringify([
+    id,
+    head?.id,
+    head?.packageDigest,
+    detail.data?.baseRelease,
+  ]);
+  const caseSelection = detail.data?.supportsFixedCaseSelection
+    ? caseChoices[caseKey]
+    : undefined;
   const hasBuilds = Boolean(detail.data?.candidates.length);
   const generating =
     waitingForOptimization ||
@@ -567,13 +598,14 @@ export function AssemblyWorkspace({
           ? "当前组装已有操作正在进行，请等待完成后再优化。"
           : undefined,
     open: openOptimization,
-    submit(source, revision, feedback, reviewId) {
+    submit(source, revision, feedback, reviewId, caseOptions) {
       void action.run(async () => {
         const body = {
           candidateId: source.candidateId,
           packageDigest: source.packageDigest,
           revision,
           feedback,
+          ...caseOptions,
           ...(reviewId !== undefined ? { reviewId } : {}),
         };
         const path =
@@ -825,7 +857,6 @@ export function AssemblyWorkspace({
                   }
                   onSubmit={() => submit("suggest")}
                   onTest={testBuild}
-                  onCriteria={openCriteria}
                 />
                 <div className="studio-configuration" key={id + "-config"}>
                   <section
@@ -876,64 +907,6 @@ export function AssemblyWorkspace({
                     </fieldset>
                   </section>
                   <section
-                    className="studio-card studio-criteria"
-                    aria-label="草稿验收条件"
-                  >
-                    <header className="studio-card-title">
-                      <h2>草稿验收条件</h2>
-                      {!loadingDraft && (
-                        <span className="studio-count">
-                          {id
-                            ? `已保存 ${current.config.criteria.length} 项`
-                            : "新建中"}
-                        </span>
-                      )}
-                    </header>
-                    <p className="live-subtle">
-                      这些条件只用于当前智能体版本。你可以直接填写交付要求，也可以让装配助手根据对话整理。可用工具、权限和运行上限由中台管理。
-                    </p>
-                    <label className="assembly-field">
-                      验收条件（每行一项）
-                      <textarea
-                        ref={criteriaField}
-                        value={criteriaText}
-                        rows={3}
-                        readOnly={actionsLocked}
-                        onChange={(e) =>
-                          config(
-                            "criteria",
-                            e.target.value ? e.target.value.split("\n") : [],
-                          )
-                        }
-                      />
-                    </label>
-                    {unsavedCriteria && (
-                      <div className="studio-criteria-saved">
-                        <strong>验收条件有未保存的修改</strong>
-                        {conflict && (
-                          <p>
-                            合并时保留双方新增的条件，移除任一方删除的原条件。请在保存前核对合并结果。
-                          </p>
-                        )}
-                        {current.config.criteria.length > 0 && (
-                          <>
-                            <p>中台当前保存的条件</p>
-                            <ol>
-                              {current.config.criteria.map((line, index) => (
-                                <li key={index}>{line}</li>
-                              ))}
-                            </ol>
-                          </>
-                        )}
-                      </div>
-                    )}
-                    <p className="live-subtle">
-                      {hasBuilds
-                        ? "点击「保存修改」保留草稿。已生成的版本保留当时的条件和固定用例。要按新条件验收，点击「生成智能体」，再到「智能体测试」验证新版本。"
-                        : "点击「保存修改」可保留草稿。「生成智能体」会保存当前修改，并为这个版本生成固定用例。"}
-                    </p>
-                  </section>
-                  <section
                     className="studio-card studio-resources"
                     aria-labelledby="studio-resource-title"
                   >
@@ -967,14 +940,43 @@ export function AssemblyWorkspace({
                           collapsible
                           options={options.data}
                           selection={edit.config}
+                          autoSelect={(id
+                            ? detail.data?.suggestions?.autoSelect
+                            : options.data.supportsPartialResourceSelections
+                              ? resourceGroups
+                              : []
+                          )?.filter((group) => !buffer?.resources?.[group])}
                           suggestions={detail.data?.suggestions}
-                          onEdit={config}
+                          onEdit={(group, ids) => config(group, ids, group)}
                           disabled={actionsLocked}
                         />
                       </>
                     )}
                   </section>
+                  {detail.data?.supportsFixedCaseSelection &&
+                    (head || detail.data.baseRelease) && (
+                      <DraftCasePicker
+                        key={caseKey}
+                        draftId={id}
+                        disabled={!canSubmit}
+                        selection={caseSelection}
+                        onChange={(value) =>
+                          setCaseChoices((old) => ({
+                            ...old,
+                            [caseKey]: value,
+                          }))
+                        }
+                      />
+                    )}
                   <div className="studio-build-footer">
+                    {pendingRequirement && (
+                      <div className="studio-pending-requirement" role="status">
+                        <strong>草稿已保存，有一项要求待确认</strong>
+                        <p>{pendingRequirement.requirement}</p>
+                        <p>{pendingRequirement.reason}</p>
+                        <p>请在左侧告诉装配助手这项要求要如何调整。</p>
+                      </div>
+                    )}
                     <div className="studio-build-state">
                       {generating
                         ? "正在生成智能体…"
@@ -1069,7 +1071,14 @@ export function AssemblyWorkspace({
                                   ? "装配助手"
                                   : "生成智能体"}
                               </strong>
-                              <Badge value={op.state} />
+                              <Badge
+                                value={op.state}
+                                label={
+                                  partialOperations.has(op.id)
+                                    ? "已保存部分草稿"
+                                    : undefined
+                                }
+                              />
                               <time>{when(op.updatedAt || op.createdAt)}</time>
                               {op.message && (
                                 <p>{factoryMessage(op.message)}</p>
@@ -1130,9 +1139,7 @@ export function AssemblyWorkspace({
                 optimization={optimization}
                 selectedBuild={selectedBuild}
                 onBuildChange={setSelectedBuild}
-                onEditDraft={(field) =>
-                  field === "criteria" ? openCriteria() : navigate("assemble")
-                }
+                onEditDraft={() => navigate("assemble")}
                 onManageVersion={(id, version) => {
                   setVersion({ id, version });
                   navigate("manage");

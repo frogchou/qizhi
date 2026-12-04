@@ -132,11 +132,9 @@ pub(super) fn preview_png(auth: Auth, task: &str, artifact: &str) -> Result<Vec<
 pub(super) fn download(
     app: tauri::AppHandle,
     auth: Auth,
-    task: String,
-    artifact: String,
+    route: String,
     name: String,
 ) -> Result<bool, String> {
-    let route = route::artifact(&task, &artifact)?;
     let Some(path) = choose_destination(&app, &name)? else {
         return Ok(false);
     };

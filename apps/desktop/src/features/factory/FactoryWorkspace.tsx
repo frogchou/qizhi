@@ -2,7 +2,8 @@ import { FeedbackNotice } from "../../components/FeedbackNotice";
 import { FactoryPage } from "./FactoryPage";
 import { useFactoryMode } from "./factory-client";
 import { LiveFactoryPage } from "./LiveFactoryPage";
-import type { FactoryNavigationTarget } from "./factory-model";
+import type { Agent, FactoryNavigationTarget } from "./factory-model";
+import { getStudioSettings } from "./studio-client";
 import { prepareAgentUpgrade, type UpgradeEntry } from "./assembly-model";
 
 export function FactoryWorkspace({
@@ -11,12 +12,14 @@ export function FactoryWorkspace({
   onOpenKnowledge,
   onOpenSettings,
   onOpenDraft,
+  onOpenStudioAgent,
 }: {
   active: boolean;
   initialTarget?: FactoryNavigationTarget;
   onOpenKnowledge: () => void;
   onOpenSettings: () => void;
   onOpenDraft: (endpoint: string, entry: UpgradeEntry) => void;
+  onOpenStudioAgent: (endpoint: string, agent: Agent) => void;
 }) {
   const connection = useFactoryMode();
   if (connection.mode === "demo")
@@ -29,6 +32,11 @@ export function FactoryWorkspace({
         endpoint={connection.endpoint}
         initialTarget={initialTarget}
         onEditAgent={async (agent) => {
+          const studio = await getStudioSettings();
+          if (studio.mode === "live") {
+            onOpenStudioAgent(studio.endpoint, agent);
+            return;
+          }
           onOpenDraft(connection.endpoint, await prepareAgentUpgrade(agent));
         }}
         onKnowledge={onOpenKnowledge}

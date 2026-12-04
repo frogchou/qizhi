@@ -27,9 +27,55 @@ export function SampleReview({
   useRuntimeNative?: boolean;
   requiresImage?: boolean;
 }) {
+  const gaps = run.deliveryGaps ?? [];
+  const missingCount =
+    run.businessReview?.status === "missing"
+      ? run.businessReview.criteriaIds.length
+      : 0;
+  const gapSummary = gaps.length ? (
+    <div>
+      <h4>本次未交付</h4>
+      <ul>
+        {gaps.map((gap) => (
+          <li key={gap.criterionId}>{gap.summary}</li>
+        ))}
+      </ul>
+    </div>
+  ) : missingCount ? (
+    <p>本次有 {missingCount} 项必需交付缺失，可在工单的质检验收中查看记录。</p>
+  ) : null;
+  if (run.acceptanceModel === "package_expectations") {
+    return (
+      <>
+        {gapSummary}
+        {useRuntimeNative && run.hasRequiredNativeSession !== undefined && (
+          <p>
+            {run.hasRequiredNativeSession
+              ? "已核对本次测试的 Codex 运行记录"
+              : "尚无本次测试的 Codex 运行记录"}
+          </p>
+        )}
+        {run.state === "awaiting_review" && !missingCount && !gaps.length && (
+          <p>查看样例交付后，可在这里认可测试结果或提交优化意见。</p>
+        )}
+      </>
+    );
+  }
   return (
     <>
-      <h4>样例验收条件</h4>
+      <h4>样例工单验收</h4>
+      {gapSummary}
+      {run.acceptanceStage &&
+        run.externalWrite &&
+        run.externalWrite !== "unverified" && (
+          <p>
+            历史样例 · {run.acceptanceStage === "submit" ? "提交测试" : "预览"}{" "}
+            ·{" "}
+            {run.externalWrite === "real"
+              ? "已取得实际提交回执"
+              : "已取得模拟回执"}
+          </p>
+        )}
       {useRuntimeNative && run.hasRequiredNativeSession !== undefined && (
         <p>
           {run.hasRequiredNativeSession
@@ -55,20 +101,16 @@ export function SampleReview({
       )}
       {run.criteria?.length ? (
         <ul className="assembly-assertions">
-          {run.criteria.map((c) => {
+          {run.criteria.map((c, index) => {
             const finding = run.findings?.find((f) => f.id === c.id);
             return (
               <li key={c.id}>
-                <strong>{c.requirement}</strong>
+                <strong>验收项 {index + 1}</strong>
                 <span>
-                  {c.source === "candidate" && "候选验收条件 · "}
+                  {c.source === "candidate" && "历史版本要求 · "}
                   {c.priority === "required" ? "必需" : "参考"} · 自动核验
                   {finding ? " · " + stateName(finding.status) : "尚无结果"}
                 </span>
-                {c.basis && c.basis.trim() !== c.requirement.trim() && (
-                  <small>制定依据 · {c.basis}</small>
-                )}
-                {finding?.reason && <small>{finding.reason}</small>}
                 {finding?.status === "not_applicable" && (
                   <small>要验证这项条件，请另测一个能触发它的样例。</small>
                 )}
@@ -191,6 +233,9 @@ export function TrialAcceptance({
           ...run,
           state: "accepted",
           accepted: true,
+          ...(run.acceptanceModel === "package_expectations" && {
+            businessReview: { status: "human_confirmed", criteriaIds: [] },
+          }),
           feedback: recognition.feedback,
         }
       : run;

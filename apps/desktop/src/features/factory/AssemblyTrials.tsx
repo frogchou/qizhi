@@ -23,11 +23,12 @@ import { useFactoryRead } from "./factory-feed";
 import {
   stateName,
   when,
-  type Agent,
+  type InternalAssembly,
   type OpenTask,
   type TaskDetail,
 } from "./factory-model";
 import {
+  caseOriginLabel,
   generationOptions,
   workspaceBuild,
   assemblies,
@@ -36,6 +37,7 @@ import {
   runtimeNativeLabel,
   useRequestId,
   type AssemblyDraft,
+  type AssemblyRun,
   type AssemblyOptions,
   type Candidate,
   type CandidateSource,
@@ -46,18 +48,20 @@ export function SourceViewer({
   draftId,
   candidate,
   initialCompare = false,
+  initialPath = "",
   onClose,
 }: {
   draftId: string;
   candidate: Candidate;
   initialCompare?: boolean;
+  initialPath?: string;
   onClose: () => void;
 }) {
   const read = useFactoryRead<CandidateSource>(
     `${draftPath(draftId)}/candidates/${encodeURIComponent(candidate.id)}/source`,
     0,
   );
-  const [path, setPath] = useState(""),
+  const [path, setPath] = useState(initialPath),
     [compare, setCompare] = useState(initialCompare);
   const file =
     read.data?.files.find((f) => f.path === path) ??
@@ -157,7 +161,7 @@ export function AssemblyReview({
   record,
   onTask,
 }: {
-  record: NonNullable<Agent["assembly"]>;
+  record: InternalAssembly;
   onTask: OpenTask;
 }) {
   const read = useFactoryRead<AssemblyDraft>(draftPath(record.draftId), 0),
@@ -201,8 +205,8 @@ export function AssemblyReview({
           <Facts
             rows={[
               ["业务流程", candidate.config.workflow],
-              ["测试环境标识", candidate.buildEnvironment],
-              ["验收条件", candidate.config.criteria.join("、")],
+              ["封包构建环境", candidate.buildEnvironment],
+              ["用户期望", candidate.config.criteria.join("、")],
               [
                 "企业精选 Skill",
                 candidate.config.skills.join("、") || "未选用",
@@ -247,14 +251,11 @@ export function AssemblyReview({
             {run.accepted ? "样例已获用户认可" : "样例尚待认可"}
             {run.feedback && " · " + run.feedback}
           </p>
-          <ul>
-            {run.assertions.map((a, i) => (
-              <li key={i}>
-                {a.name} · {a.required ? "必需" : "参考"} ·{" "}
-                {a.passed ? "通过" : "未通过"} {a.message}
-              </li>
-            ))}
-          </ul>
+          <OfflineResults run={run} />
+          <h4>本次样例工单（真实运行）</h4>
+          <Badge value={run.state} />
+          <TrialScope run={run} />
+          <ScriptReceipts run={run} candidate={candidate} />
           <SampleReview
             run={run}
             useRuntimeNative={candidate?.config.useRuntimeNative}
@@ -273,6 +274,213 @@ export function AssemblyReview({
         </>
       )}
     </section>
+  );
+}
+
+function PackageScripts({
+  draftId,
+  candidate,
+  onOpen,
+}: {
+  draftId: string;
+  candidate: Candidate;
+  onOpen: (path: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const read = useFactoryRead<CandidateSource>(
+    open
+      ? `${draftPath(draftId)}/candidates/${encodeURIComponent(candidate.id)}/source`
+      : null,
+    0,
+  );
+  const files = read.data?.files ?? [];
+  const build = files.find((file) => file.path === "build.json");
+  let scripts: { path: string; sha256: string }[] | undefined;
+  if (build) {
+    try {
+      const manifest = JSON.parse(build.content);
+      if (
+        manifest &&
+        typeof manifest === "object" &&
+        !Array.isArray(manifest)
+      ) {
+        if (manifest.scripts === undefined) scripts = [];
+        else if (
+          Array.isArray(manifest.scripts) &&
+          manifest.scripts.every(
+            (s: { path?: unknown; sha256?: unknown } | null) =>
+              s &&
+              typeof s.path === "string" &&
+              s.path.startsWith("scripts/") &&
+              typeof s.sha256 === "string" &&
+              /^[a-f0-9]{64}$/.test(s.sha256),
+          )
+        )
+          scripts = manifest.scripts;
+      }
+    } catch {
+      /* An older snapshot may lack a readable manifest. */
+    }
+  }
+  return (
+    <details
+      className="assembly-disclosure"
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
+      <summary>包内脚本与源码</summary>
+      {open && (
+        <>
+          <ReadNotice read={read} />
+          {read.data &&
+            (scripts?.length ? (
+              <ul className="studio-fixed-cases">
+                {scripts.map((s) => (
+                  <li key={s.path}>
+                    <strong>{s.path}</strong>
+                    <small>
+                      封包 SHA-256 · <code>{s.sha256}</code>
+                    </small>{" "}
+                    {files.some((f) => f.path === s.path) ? (
+                      <button
+                        type="button"
+                        className="ui-action ui-small"
+                        onClick={() => onOpen(s.path)}
+                      >
+                        查看脚本源码
+                      </button>
+                    ) : (
+                      <small>该生成记录未返回源码</small>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="live-subtle">
+                {scripts
+                  ? "此版本没有登记独立的包内脚本。"
+                  : "封包清单缺失或无法读取，无法核实脚本。"}
+              </p>
+            ))}
+        </>
+      )}
+    </details>
+  );
+}
+
+function TrialScope({ run }: { run: AssemblyRun }) {
+  return (
+    <p className="live-subtle">
+      {run.transactionId ? (
+        <>
+          测试事务 · <code>{run.transactionId}</code>
+        </>
+      ) : (
+        "独立装配试跑"
+      )}
+    </p>
+  );
+}
+
+const scriptIssueLabels = {
+  invalid_arguments: "调用参数未通过检查",
+  execution_unconfirmed: "运行时未确认脚本启动",
+  exit_unconfirmed: "运行时未确认脚本退出状态",
+};
+
+function ScriptReceipts({
+  run,
+  candidate,
+}: {
+  run: AssemblyRun;
+  candidate?: Candidate;
+}) {
+  const declared = candidate?.config.bundledScriptPaths;
+  return (
+    <>
+      {declared && (
+        <p className="live-subtle">此包声明了 {declared.length} 个内置脚本。</p>
+      )}
+      {run.packageScriptExecutions?.length ? (
+        <>
+          <h4>本次工单的脚本调用回执</h4>
+          <ul className="assembly-assertions">
+            {run.packageScriptExecutions.map((script, index) => (
+              <li key={index}>
+                <strong>{script.path}</strong>
+                <span>退出码 {script.exitCode}</span>
+                <small>
+                  SHA-256 · <code>{script.sha256}</code>
+                </small>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <p className="live-subtle">本次工单暂无脚本调用回执。</p>
+      )}
+      {Boolean(run.packageScriptIssues?.length) && (
+        <ul className="assembly-assertions">
+          {run.packageScriptIssues!.map((issue, index) => (
+            <li key={index}>
+              {issue.path && <code>{issue.path}</code>}{" "}
+              {scriptIssueLabels[issue.code] ?? "脚本执行状态待确认"}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function OfflineResults({ run }: { run: AssemblyRun }) {
+  return (
+    <details className="assembly-disclosure">
+      <summary>版本固定用例（离线检查）</summary>
+      <p className="live-subtle">
+        使用封包的预设输入和模拟工具回复，在断网环境检查。这些结果只对应版本用例。当前样例的目标访问和交付进度以工单记录为准。
+      </p>
+      <FixedResults run={run} />
+    </details>
+  );
+}
+
+function FixedResults({ run }: { run: AssemblyRun }) {
+  return (
+    <>
+      {run.assertions.length ? (
+        <ul className="assembly-assertions">
+          {run.assertions.map((a, i) => (
+            <li key={i}>
+              <strong>{a.name}</strong>
+              <span>
+                {a.category === "platform"
+                  ? "中台包规范"
+                  : a.category === "expectation"
+                    ? "用户当前期望"
+                    : "历史固定用例"}{" "}
+                · {a.required ? "必需" : "参考"} ·{" "}
+                {a.passed ? "通过" : "未通过"}
+              </span>
+              {a.category !== "platform" && (
+                <small>{caseOriginLabel(a.origin)}</small>
+              )}
+              {a.expectations?.map((item, j) => (
+                <small key={j}>用户期望 · {item}</small>
+              ))}
+              {a.message && <small>{a.message}</small>}
+              {!a.passed && a.diagnostic && (
+                <details>
+                  <summary>查看失败详情</summary>
+                  <pre className="assembly-code">{a.diagnostic}</pre>
+                </details>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="live-subtle">中台尚未返回固定用例的实测结果。</p>
+      )}
+    </>
   );
 }
 
@@ -300,7 +508,7 @@ export function AssemblyTrials({
   optimization: OptimizationActions;
   selectedBuild?: string;
   onBuildChange: (id: string) => void;
-  onEditDraft: (field?: "criteria") => void;
+  onEditDraft: () => void;
   onManageVersion: (agentId: string, version: string) => void;
   disabled: boolean;
   unavailableReason?: string;
@@ -312,7 +520,7 @@ export function AssemblyTrials({
   const builds = generationOptions(draft.candidates);
   const head = workspaceBuild(draft);
   const [firstBuild] = useState(() => head?.id),
-    [source, showSource] = useState(false);
+    [sourcePath, showSource] = useState<string | null>(null);
   const selection =
     selectedBuild ??
     (draft.workspaceCandidateId === undefined
@@ -375,7 +583,7 @@ export function AssemblyTrials({
           <button
             type="button"
             className="ui-action"
-            onClick={() => showSource(true)}
+            onClick={() => showSource("")}
           >
             查看源码与差异
           </button>
@@ -428,7 +636,6 @@ export function AssemblyTrials({
         key={`criteria:${candidate.id}`}
         candidate={candidate}
         draftId={draft.id}
-        onEdit={draft.deletedAt ? undefined : () => onEditDraft("criteria")}
       />
       {Boolean(candidate.trialConcerns?.length) && (
         <details
@@ -457,7 +664,7 @@ export function AssemblyTrials({
             ["智能体", candidate.agentId],
             ["生成时间", when(candidate.createdAt)],
             ["包摘要", <code>{candidate.packageDigest}</code>],
-            ["测试环境标识", candidate.buildEnvironment],
+            ["封包构建环境", candidate.buildEnvironment],
             ["企业精选 Skill", candidate.config.skills.join("、") || "未选用"],
             [
               "运行时原生能力",
@@ -469,11 +676,18 @@ export function AssemblyTrials({
           ]}
         />
       </details>
-      {source && (
+      <PackageScripts
+        key={`scripts:${candidate.id}`}
+        draftId={draft.id}
+        candidate={candidate}
+        onOpen={showSource}
+      />
+      {sourcePath !== null && (
         <SourceViewer
           draftId={draft.id}
           candidate={candidate}
-          onClose={() => showSource(false)}
+          initialPath={sourcePath}
+          onClose={() => showSource(null)}
         />
       )}
       <TrialForm
@@ -594,8 +808,14 @@ function TrialForm({
     .filter((r) => r.candidateId === candidate.id)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const run = selectedRun ? runs.find((r) => r.id === selectedRun) : runs[0];
+  const supportsTransactions =
+    draft.trialModes?.includes("test_transaction") === true;
+  const inTestTransaction = form.fields.trialMode === "test_transaction";
+  const existingTransaction = runs.find((r) => r.transactionId)?.transactionId;
   const busy = disabled || action.busy || attachments.busy;
   async function start() {
+    if (inTestTransaction && !supportsTransactions)
+      throw Error("当前中台未提供测试事务，请刷新工厂连接后再提交。");
     let structured: unknown;
     if (input.trim()) {
       try {
@@ -615,23 +835,77 @@ function TrialForm({
       candidateId: candidate.id,
       goal: goal.trim(),
       inputIds,
+      ...(inTestTransaction ? { trialMode: "test_transaction" } : {}),
       ...(structured ? { input: structured } : {}),
     };
-    const result = await factoryApi.post<{ id: string; taskId: string }>(
-      `${draftPath(draft.id)}/runs`,
-      { ...body, requestId: request.forPayload(body) },
-    );
+    const result = await factoryApi.post<
+      Pick<AssemblyRun, "id" | "taskId" | "transactionId" | "trialMode">
+    >(`${draftPath(draft.id)}/runs`, {
+      ...body,
+      requestId: request.forPayload(body),
+    });
     if (!result.id || !result.taskId)
       throw Error("尚未收到测试工单号，请核对本次生成的测试记录。");
     request.confirmed();
     selectRun(result.id);
+    if (
+      inTestTransaction &&
+      (!result.transactionId ||
+        result.trialMode !== "test_transaction" ||
+        (existingTransaction && existingTransaction !== result.transactionId))
+    ) {
+      onChange();
+      throw Error(
+        "已收到工单号，但中台未确认预期的测试事务。请刷新后核对该工单的归属。",
+      );
+    }
     return "已提交测试工单 " + result.taskId;
   }
   return (
     <>
       <div className="studio-trial-columns">
         <section className="assembly-section">
-          <h3>测试样例</h3>
+          <h3>提交样例工单</h3>
+          {(supportsTransactions || inTestTransaction) && (
+            <label className="assembly-field">
+              试跑范围
+              <select
+                value={form.fields.trialMode}
+                disabled={busy}
+                onChange={(e) => {
+                  const trialMode =
+                    e.target.value === "test_transaction"
+                      ? "test_transaction"
+                      : "standalone";
+                  form.update((old) => ({ ...old, trialMode }));
+                }}
+              >
+                <option value="standalone">独立试跑</option>
+                <option
+                  value="test_transaction"
+                  disabled={!supportsTransactions}
+                >
+                  在测试事务中试跑
+                </option>
+              </select>
+            </label>
+          )}
+          <p className="live-subtle">
+            {inTestTransaction && !supportsTransactions ? (
+              "当前中台未提供测试事务，请刷新连接或选择独立试跑。"
+            ) : inTestTransaction ? (
+              existingTransaction ? (
+                <>
+                  沿用本生成记录的测试事务 <code>{existingTransaction}</code>
+                  ，可以读取其已归档的笔记和成果。
+                </>
+              ) : (
+                "首次提交时为这个生成记录建立测试事务，以后的样例可以在同一事务中接续。"
+              )
+            ) : (
+              "本次独立试跑的笔记和附件仅属于这张工单。"
+            )}
+          </p>
           <label className="assembly-field">
             样例需求
             <textarea
@@ -663,7 +937,10 @@ function TrialForm({
             type="button"
             className="ui-action ui-primary"
             disabled={
-              busy || !goal.trim() || Boolean(attachments.failures.length)
+              busy ||
+              !goal.trim() ||
+              Boolean(attachments.failures.length) ||
+              (inTestTransaction && !supportsTransactions)
             }
             onClick={() => void action.run(start)}
           >
@@ -672,7 +949,7 @@ function TrialForm({
         </section>
         <section className="assembly-section">
           <div className="assembly-row">
-            <h3>测试记录</h3>
+            <h3>样例运行记录</h3>
             <button
               type="button"
               className="ui-action ui-quiet ui-small"
@@ -698,7 +975,8 @@ function TrialForm({
                 )}
                 {runs.map((r) => (
                   <option value={r.id} key={r.id}>
-                    {when(r.createdAt)} · {stateName(r.state)} · {r.id}
+                    {when(r.createdAt)} · {r.transactionId ? "事务试跑 · " : ""}
+                    {stateName(r.state)} · {r.id}
                   </option>
                 ))}
               </select>
@@ -706,53 +984,54 @@ function TrialForm({
           )}
           {run ? (
             <>
-              <div className="assembly-row">
-                <Badge value={run.state} />
-                <button
-                  type="button"
-                  className="ui-action ui-small"
-                  onClick={() =>
-                    onTask(run.taskId, "测试工单 " + run.taskId, "plan")
-                  }
-                >
-                  打开测试工单 {run.taskId}
-                </button>
-              </div>
-              <TrialDelivery
-                key={"delivery:" + run.id}
-                taskId={run.taskId}
-                revision={revision}
-                onTask={onTask}
-              />
-              <h4>固定用例实测结果</h4>
-              {run.assertions.length ? (
-                <ul className="assembly-assertions">
-                  {run.assertions.map((a, i) => (
-                    <li key={i}>
-                      <strong>{a.name}</strong>
-                      <span>
-                        {a.required ? "必需" : "参考"} ·{" "}
-                        {a.passed ? "通过" : "未通过"}
-                      </span>
-                      {a.message && <small>{a.message}</small>}
-                      {!a.passed && a.diagnostic && (
-                        <details>
-                          <summary>查看失败详情</summary>
-                          <pre className="assembly-code">{a.diagnostic}</pre>
-                        </details>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="live-subtle">中台尚未返回固定用例的实测结果。</p>
-              )}
-              <SampleReview
-                run={run}
-                useRuntimeNative={candidate.config.useRuntimeNative}
-                requiresImage={legacyImageRequired(candidate.config)}
-              />
-              <TrialReceipts items={run.receipts} />
+              <section aria-label="本次样例工单（真实运行）">
+                <h4>本次样例工单（真实运行）</h4>
+                <TrialScope run={run} />
+                <div className="assembly-row">
+                  <Badge value={run.state} />
+                  <button
+                    type="button"
+                    className="ui-action ui-small"
+                    onClick={() =>
+                      onTask(run.taskId, "测试工单 " + run.taskId, "plan")
+                    }
+                  >
+                    打开测试工单 {run.taskId}
+                  </button>
+                  {supportsTransactions && run.transactionId && (
+                    <button
+                      type="button"
+                      className="ui-action ui-small"
+                      disabled={busy}
+                      onClick={() => {
+                        form.update((old) => ({
+                          ...old,
+                          trialMode: "test_transaction",
+                        }));
+                        goalField.current?.focus();
+                        goalField.current?.select();
+                      }}
+                    >
+                      在此测试事务中再提一单
+                    </button>
+                  )}
+                </div>
+                <TrialDelivery
+                  key={"delivery:" + run.id}
+                  taskId={run.taskId}
+                  revision={revision}
+                  onTask={onTask}
+                />
+
+                <SampleReview
+                  run={run}
+                  useRuntimeNative={candidate.config.useRuntimeNative}
+                  requiresImage={legacyImageRequired(candidate.config)}
+                />
+                <TrialReceipts items={run.receipts} />
+                <ScriptReceipts run={run} candidate={candidate} />
+              </section>
+              <OfflineResults run={run} />
               <TrialAcceptance
                 key={run.id}
                 run={run}

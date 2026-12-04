@@ -5,6 +5,51 @@ import { factoryOrigin, validFactoryRoute } from "./factory-routes";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("factory desktop transport", () => {
+  it("scopes transaction writes and downloads to their documented routes", async () => {
+    const invoke = vi.fn().mockResolvedValue({});
+    vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+    const base = "/v1/transactions";
+    await factoryApi.post(base, { description: "开发内部工具" });
+    await factoryApi.get(base);
+    await factoryApi.get(`${base}/t`);
+    await factoryApi.patch(`${base}/t`, { status: "completed" });
+    await factoryApi.post(`${base}/t/tasks`, { goal: "写需求规格" });
+    expect(
+      invoke.mock.calls.map(([, args]) => [args.method, args.path]),
+    ).toEqual([
+      ["POST", base],
+      ["GET", base],
+      ["GET", base + "/t"],
+      ["PATCH", base + "/t"],
+      ["POST", base + "/t/tasks"],
+    ]);
+    await factoryApi.downloadTransactionResult("t", "m", 0, "需求.md");
+    expect(invoke).toHaveBeenCalledWith(
+      "factory_download_transaction_result",
+      { transactionId: "t", memoryId: "m", index: 0, fileName: "需求.md" },
+      undefined,
+    );
+    expect(validFactoryRoute("GET", base + "/t/results/m/0", true)).toBe(true);
+    expect(validFactoryRoute("POST", base + "/t/materials")).toBe(true);
+    expect(validFactoryRoute("GET", base + "/t/materials")).toBe(false);
+    expect(
+      validFactoryRoute(
+        "GET",
+        base + "/t/pages/memory/f3779599-5296-44c1-9576-e664261364ab",
+      ),
+    ).toBe(true);
+    expect(validFactoryRoute("GET", base + "/t/pages/tasks/%2F")).toBe(false);
+    for (const [method, path] of [
+      ["GET", base + "/t/results/m/0"],
+      ["GET", base + "/t/tasks"],
+      ["PATCH", base],
+      ["POST", base + "/t"],
+      ["POST", base + "/%2f/tasks"],
+      ["PATCH", base + "/../t"],
+      ["GET", base + "?file=any"],
+    ])
+      expect(validFactoryRoute(method, path), path).toBe(false);
+  });
   it("routes identity status, deletion, and task stop through the shared IPC and development proxy allowlist", async () => {
     const invoke = vi.fn().mockResolvedValue({});
     vi.stubGlobal("__TAURI_INTERNALS__", { invoke });

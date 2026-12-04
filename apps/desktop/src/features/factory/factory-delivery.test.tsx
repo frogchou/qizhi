@@ -1,5 +1,5 @@
 import { render } from "../../test/render";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FactoryTaskDetail } from "./FactoryTaskDetail";
 import { factoryApi } from "./factory-client";
@@ -74,7 +74,10 @@ function detail(): TaskDetail {
     activities: [],
   };
 }
-function show(value: TaskDetail, tab: "delivery" | "quality" = "delivery") {
+function show(
+  value: TaskDetail,
+  tab: "delivery" | "quality" | "monitor" = "delivery",
+) {
   return render(
     <FactoryTaskDetail
       detail={value}
@@ -106,6 +109,68 @@ afterEach(() => {
 });
 
 describe("factory delivery", () => {
+  it("labels candidate work inside a dedicated test transaction without a production task shortcut", () => {
+    const value = detail();
+    value.workOrderKind = "transaction";
+    value.isAssemblyTrial = true;
+    value.task.transaction_id = "dedicated-trial-tx";
+    show(value, "monitor");
+    expect(screen.getByText("测试事务内装配试跑")).toBeVisible();
+    expect(screen.getByText("dedicated-trial-tx")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "dedicated-trial-tx" }),
+    ).toBeNull();
+  });
+  it("shows the work order scope and live node notes on the execution record", () => {
+    const value = detail();
+    value.workOrderKind = "assembly_trial";
+    value.notes = [
+      {
+        id: "note-1",
+        text: "两份规格已核对。",
+        nodeKey: "compare",
+        revision: 1,
+        createdAt: timestamp,
+      },
+    ];
+    show(value, "monitor");
+    expect(screen.getByText("独立装配试跑")).toBeVisible();
+    expect(screen.getByText("未绑定事务")).toBeVisible();
+    fireEvent.click(screen.getByText("工单笔记（1）"));
+    expect(screen.getByText("两份规格已核对。")).toBeVisible();
+    expect(screen.getByText(/节点 compare · 第 1 次修订/)).toBeVisible();
+  });
+  it("continues the exact failed trial revision and reuses its request key after a lost reply", async () => {
+    const value = detail();
+    value.task.state = "planning_failed";
+    const revisionId = "5e97108a-b18b-4c5d-a651-fb34913b5999";
+    const first = show(value, "quality");
+    expect(screen.queryByRole("button", { name: "继续本轮试跑" })).toBeNull();
+    first.unmount();
+    value.retryableTrialRevisionId = revisionId;
+    const submit = vi
+      .spyOn(factoryApi, "post")
+      .mockRejectedValueOnce(new Error("网络连接中断"))
+      .mockResolvedValueOnce({
+        taskId: value.task.id,
+        state: "planning",
+        decision: "retry_trial_revision",
+        revisionId,
+      });
+    show(value, "quality");
+    const button = screen.getByRole("button", { name: "继续本轮试跑" });
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+    expect(submit.mock.calls[0]).toEqual([
+      "/v1/tasks/readme-analysis/review",
+      { decision: "retry_trial_revision", revisionId },
+      { idempotencyKey: expect.any(String) },
+    ]);
+    expect(submit.mock.calls[1]).toEqual(submit.mock.calls[0]);
+    await waitFor(() => expect(button).toBeDisabled());
+  });
   it.each(["met", "missing"])(
     "keeps an untriggered condition out of the supplement decision alongside a %s finding",
     (otherStatus) => {

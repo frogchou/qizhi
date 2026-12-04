@@ -1,7 +1,7 @@
 import { useState, type ComponentProps } from "react";
 import { fireEvent, screen, within } from "@testing-library/react";
 import { render } from "../../test/render";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { AssemblyTrials as Trials } from "./AssemblyTrials";
 import { useTrialInputs } from "./trial-inputs";
 import {
@@ -13,6 +13,21 @@ import {
 import { factoryApi } from "./factory-client";
 
 afterEach(() => vi.restoreAllMocks());
+beforeAll(() => {
+  // jsdom does not implement native modal presentation.
+  const proto = HTMLDialogElement.prototype;
+  if (typeof proto.showModal === "function") return;
+  proto.showModal = function () {
+    this.open = true;
+  };
+  proto.close = function () {
+    this.open = false;
+  };
+  return () => {
+    Reflect.deleteProperty(proto, "showModal");
+    Reflect.deleteProperty(proto, "close");
+  };
+});
 
 function AssemblyTrials(
   props: Omit<ComponentProps<typeof Trials>, "forms" | "optimization">,
@@ -203,6 +218,41 @@ const trialProps = () => ({
   onNewTask: vi.fn(),
 });
 
+it("shows trusted script and delivery diagnostics without echoing the sample in acceptance notices", () => {
+  const raw = "请核对文档，密码：sample-only-value";
+  const run = {
+    ...reviewed,
+    acceptanceModel: "package_expectations" as const,
+    businessReview: { status: "missing", criteriaIds: ["R1"] },
+    criteria: [{ id: "R1", requirement: raw, priority: "required" }],
+    findings: [{ id: "R1", status: "missing", reason: raw }],
+    deliveryGaps: [{ criterionId: "R1", summary: "缺少文档核对结果。" }],
+    packageScriptIssues: [
+      { path: "scripts/check.py", code: "invalid_arguments" as const },
+    ],
+  };
+  const config = { ...painting, bundledScriptPaths: ["scripts/check.py"] };
+  render(
+    <AssemblyTrials
+      {...trialProps()}
+      draft={{
+        ...paintingDraft,
+        candidates: [{ ...candidate, config }],
+        runs: [run],
+      }}
+    />,
+  );
+  expect(screen.getByText("缺少文档核对结果。")).toBeVisible();
+  expect(screen.getByText(/调用参数未通过检查/)).toBeVisible();
+  expect(screen.getByText("此包声明了 1 个内置脚本。")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "认可测试结果" }));
+  expect(screen.getByRole("region", { name: "桌面提示" })).toHaveTextContent(
+    "缺少必需的交付内容（1 项）",
+  );
+  expect(document.body).not.toHaveTextContent("sample-only-value");
+  expect(screen.queryByLabelText("试跑范围")).toBeNull();
+});
+
 it("shows the selected generation's frozen business criteria and fixed checks separately from measured failures", async () => {
   const get = vi.spyOn(factoryApi, "get").mockResolvedValue({
     files: [
@@ -232,7 +282,15 @@ it("shows the selected generation's frozen business criteria and fixed checks se
     ...reviewed,
     assertions: [
       {
+        name: "接口与交付清单",
+        category: "platform" as const,
+        required: true,
+        passed: true,
+      },
+      {
         name: "交付可打开的画作",
+        category: "expectation" as const,
+        expectations: ["能按诗意画画"],
         required: true,
         passed: false,
         message: "文件格式不符",
@@ -272,7 +330,7 @@ it("shows the selected generation's frozen business criteria and fixed checks se
     />,
   );
   expect(get).not.toHaveBeenCalled();
-  const summary = screen.getByText("本次生成的验收依据");
+  const summary = screen.getByText("此版本的用户期望与固定用例");
   fireEvent.click(summary);
   const scope = within(summary.closest("details")!);
   expect(scope.getByText("按诗意作画")).toBeVisible();
@@ -284,17 +342,22 @@ it("shows the selected generation's frozen business criteria and fixed checks se
     draftPath(paintingDraft.id) + "/candidates/ink-build/source",
     expect.any(AbortSignal),
   );
-  expect(screen.getByText(/样例要求作者署名/)).toBeVisible();
-  const pinned = screen.getByText("保留作品印章").closest("li")!;
-  expect(pinned).toHaveTextContent("候选验收条件");
+  expect(screen.queryByText(/样例要求作者署名/)).toBeNull();
+  const pinned = screen.getByText("验收项 2").closest("li")!;
+  expect(pinned).toHaveTextContent("历史版本要求");
   expect(pinned).toHaveTextContent("本次样例未触发");
   expect(pinned).not.toHaveTextContent("已满足");
-  expect(pinned.textContent?.match(/保留作品印章/g)).toHaveLength(1);
+  expect(pinned).not.toHaveTextContent("保留作品印章");
+  fireEvent.click(screen.getByText("版本固定用例（离线检查）"));
   fireEvent.click(screen.getByText("查看失败详情"));
   expect(screen.getByText("实际格式为 JPEG")).toBeVisible();
-  const edit = scope.getByRole("button", { name: "修改草稿验收条件" });
-  fireEvent.click(edit);
-  expect(props.onEditDraft).toHaveBeenCalledWith("criteria");
+  expect(screen.getByText("接口与交付清单").closest("li")).toHaveTextContent(
+    "中台包规范",
+  );
+  expect(
+    screen.getByText("用户期望 · 能按诗意画画").closest("li"),
+  ).toHaveTextContent("用户当前期望");
+  expect(scope.queryByRole("button")).toBeNull();
 });
 
 it("shows the sealed native requirement and reads the selected trial's archived files on demand", async () => {
@@ -611,5 +674,126 @@ it("refreshes a conflicting decision and preserves the opinion for a retry on th
   expect(post).toHaveBeenLastCalledWith(
     expect.stringContaining("ink-run/accept"),
     expect.objectContaining({ reviewId: "round-two", feedback: "已看图" }),
+  );
+});
+
+it("keeps passing offline checks separate from a waiting live job and shows only recorded script calls", async () => {
+  const sha256 = "8".repeat(64);
+  const run = {
+    ...reviewed,
+    state: "awaiting_user_input",
+    assertions: [
+      {
+        name: "汇总交付",
+        required: true,
+        passed: true,
+        origin: { kind: "inherited" as const, version: "1.0.0" },
+      },
+    ],
+    packageScriptExecutions: [
+      { path: "scripts/count.py", sha256, exitCode: 3 },
+    ],
+  };
+  render(
+    <AssemblyTrials
+      {...trialProps()}
+      draft={{ ...paintingDraft, runs: [run] }}
+    />,
+  );
+  const live = within(
+    screen.getByRole("region", { name: "本次样例工单（真实运行）" }),
+  );
+  expect(live.getByText("待补充输入")).toBeVisible();
+  expect(live.getByText("scripts/count.py")).toBeVisible();
+  expect(live.getByText("退出码 3")).toBeVisible();
+  expect(live.queryByText("汇总交付")).toBeNull();
+  const offline = screen.getByText("版本固定用例（离线检查）");
+  fireEvent.click(offline);
+  const check = within(offline.closest("details")!)
+    .getByText("汇总交付")
+    .closest("li");
+  expect(check).toHaveTextContent("通过");
+  expect(check).toHaveTextContent("继承自版本 v1.0.0");
+});
+
+it("links the sealed script manifest directly to its source and reports missing live evidence", async () => {
+  const sha256 = "a".repeat(64);
+  vi.spyOn(factoryApi, "get").mockResolvedValue({
+    files: [
+      {
+        path: "build.json",
+        content: JSON.stringify({
+          scripts: [{ path: "scripts/count.py", sha256 }],
+        }),
+      },
+      { path: "scripts/count.py", content: "print(42)" },
+    ],
+  });
+  render(<AssemblyTrials {...trialProps()} />);
+  expect(screen.getByText("本次工单暂无脚本调用回执。")).toBeVisible();
+  fireEvent.click(screen.getByText("包内脚本与源码"));
+  fireEvent.click(await screen.findByRole("button", { name: "查看脚本源码" }));
+  expect(await screen.findByText("print(42)")).toBeVisible();
+  expect(screen.getByLabelText("文件")).toHaveValue("scripts/count.py");
+});
+
+it("sends only an explicitly named new case and selected baseline names on optimization", async () => {
+  const submit = vi.fn();
+  vi.spyOn(factoryApi, "get").mockResolvedValue({
+    files: [
+      {
+        path: "tests/cases.json",
+        content: JSON.stringify([
+          { name: "保留用例", required: true, expect: [] },
+          { name: "上版额外查询", required: true, expect: [] },
+        ]),
+      },
+    ],
+  });
+  function Harness() {
+    const forms = useTrialInputs();
+    return (
+      <Trials
+        {...trialProps()}
+        forms={forms}
+        optimization={{
+          focused: null,
+          submitting: false,
+          open: vi.fn(),
+          submit,
+        }}
+        draft={{ ...paintingDraft, supportsFixedCaseSelection: true }}
+      />
+    );
+  }
+  render(<Harness />);
+  fireEvent.click(screen.getByText("优化时的固定用例设置"));
+  fireEvent.click(
+    await screen.findByRole("checkbox", { name: /上版额外查询/ }),
+  );
+  const promote = screen.getByLabelText("把本次场景保留为新版固定用例");
+  expect(promote).not.toBeChecked();
+  fireEvent.click(promote);
+  expect(screen.getByLabelText("用例名称")).toHaveValue("");
+  fireEvent.change(screen.getByLabelText("用例名称"), {
+    target: { value: "画面有季节意象" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "根据反馈优化" }));
+  expect(submit).toHaveBeenCalledWith(
+    expect.objectContaining({ runId: reviewed.id }),
+    2,
+    "",
+    "round-one",
+    {
+      fixedCaseSelection: {
+        candidateId: candidate.id,
+        packageDigest: candidate.packageDigest,
+        keepNames: ["保留用例"],
+      },
+      promoteFixedCase: {
+        name: "画面有季节意象",
+        expectation: "画面能体现诗意",
+      },
+    },
   );
 });

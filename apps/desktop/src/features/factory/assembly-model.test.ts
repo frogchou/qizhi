@@ -13,6 +13,16 @@ const run = {
   findings: [{ id: "R1", status: "met" }],
 };
 describe("matching sample acceptance", () => {
+  it("lets the assembler confirm an expectation in the test record without opening a second review", () => {
+    const pending = {
+      ...run,
+      businessReview: { status: "needs_review", criteriaIds: ["R1"] },
+    };
+    expect(trialBlock(pending)?.action).toBe("review");
+    expect(
+      canAccept({ ...pending, acceptanceModel: "package_expectations" }),
+    ).toBe(true);
+  });
   it("explains missing runtime execution evidence without asking for a picture", () => {
     const block = trialBlock({
       ...run,

@@ -11,15 +11,16 @@ import type {
 import { SummarySettingsSection } from "./SummarySettingsSection";
 import { CodexSettingsSection } from "./CodexSettingsSection";
 import { FactorySettingsSection } from "./FactorySettingsSection";
+import { StudioSettingsSection } from "./StudioSettingsSection";
 import { ModelProviderSettingsSection } from "./ModelProviderSettingsSection";
 
 type SettingsPageProps = {
   commands: QizhiCommands;
-  initialCategory?: "factory";
+  initialCategory?: "factory" | "studio";
 };
 type ConnectionState = { available: boolean; message: string } | null;
 type SettingsCategory =
-  "privacy" | "services" | "value" | "summary" | "codex" | "factory";
+  "privacy" | "services" | "value" | "summary" | "codex" | "factory" | "studio";
 
 const SETTINGS_CATEGORIES: Array<{
   id: SettingsCategory;
@@ -32,6 +33,7 @@ const SETTINGS_CATEGORIES: Array<{
   { id: "summary", label: "今日总结", description: "模型与提示词" },
   { id: "codex", label: "Codex 工作", description: "本机 Codex 偏好" },
   { id: "factory", label: "智能工厂", description: "运行模式与中台连接" },
+  { id: "studio", label: "装配平台", description: "服务地址与专用密钥" },
 ];
 
 const DEFAULT_JEV_POLICY: JevValuePolicy = {
@@ -751,6 +753,17 @@ export function SettingsPage({ commands, initialCategory }: SettingsPageProps) {
           >
             <FeedbackScope active={activeCategory === "factory"}>
               <FactorySettingsSection />
+            </FeedbackScope>
+          </div>
+
+          <div
+            id="settings-panel-studio"
+            className="settings-category-panel"
+            aria-labelledby="settings-category-studio"
+            hidden={activeCategory !== "studio"}
+          >
+            <FeedbackScope active={activeCategory === "studio"}>
+              <StudioSettingsSection />
             </FeedbackScope>
           </div>
 

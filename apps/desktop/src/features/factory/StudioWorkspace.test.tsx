@@ -1,0 +1,951 @@
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { render } from "../../test/render";
+import { StudioWorkspace } from "./StudioWorkspace";
+import { StudioProjectFiles } from "./StudioProjectFiles";
+import { AssemblyPage } from "./AssemblyPage";
+import { StudioSettingsSection } from "../settings/StudioSettingsSection";
+
+afterEach(() => vi.unstubAllGlobals());
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype;
+  if (typeof proto.showModal === "function") return;
+  proto.showModal = function () {
+    this.open = true;
+  };
+  proto.close = function () {
+    this.open = false;
+  };
+  return () => {
+    Reflect.deleteProperty(proto, "showModal");
+    Reflect.deleteProperty(proto, "close");
+  };
+});
+
+it("imports only selected project text, then reads its receipt and source snapshot", async () => {
+  const entry = {
+    path: "docs/notes.md",
+    content: "Notes",
+    bytes: 5,
+    sha256: "b".repeat(64),
+  };
+  const agentId = "writer",
+    digest = "d".repeat(64);
+  const receipt = {
+    agentId,
+    revision: 7,
+    files: [],
+    sourceFiles: [
+      { ...entry, path: "agent/main.js", content: "source snapshot" },
+    ],
+    skipped: [],
+  };
+  let imported = false;
+  const invoke = vi.fn(
+    async (_command: string, args: { input: { operation: string } }) => {
+      if (args.input.operation === "importWorkspace") imported = true;
+      return imported ? { ...receipt, revision: 8, files: [entry] } : receipt;
+    },
+  );
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  render(
+    <StudioProjectFiles
+      agentId={agentId}
+      basePackageDigest={digest}
+      refresh={async () => {}}
+      act={async (work) => {
+        await work();
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "项目文件" }));
+  const chooser = await screen.findByLabelText("选择本机项目文件夹");
+  expect(invoke).toHaveBeenCalledWith(
+    "assembly_request",
+    {
+      input: { operation: "workspace", id: agentId, basePackageDigest: digest },
+    },
+    undefined,
+  );
+  const file = new File(["Notes"], "notes.md");
+  Object.defineProperties(file, {
+    webkitRelativePath: { value: "docs/notes.md" },
+    arrayBuffer: {
+      value: async () => new TextEncoder().encode("Notes").buffer,
+    },
+  });
+  fireEvent.change(chooser, {
+    target: { files: [file, new File(["private"], ".env")] },
+  });
+  expect(await screen.findByText("已跳过 1 个文件")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "确认导入项目资料" }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(
+      "assembly_request",
+      {
+        input: {
+          operation: "importWorkspace",
+          id: agentId,
+          body: {
+            revision: 7,
+            files: [{ path: "docs/notes.md", content: "Notes" }],
+          },
+        },
+      },
+      undefined,
+    ),
+  );
+  expect(
+    await screen.findByRole("button", { name: "docs/notes.md" }),
+  ).toBeVisible();
+  fireEvent.click(screen.getByText("候选源码（1）"));
+  fireEvent.click(screen.getByRole("button", { name: "agent/main.js" }));
+  expect(await screen.findByText("source snapshot")).toBeVisible();
+});
+
+it("opens a configured assembly service without a factory connection and keeps its errors in that service", async () => {
+  const invoke = vi.fn(async (command: string) => {
+    if (command === "assembly_get_settings")
+      return {
+        mode: "live",
+        endpoint: "https://studio.example.net",
+        hasToken: true,
+      };
+    if (command === "assembly_request") throw Error("装配平台拒绝访问。");
+    throw Error("unexpected factory traffic");
+  });
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  const settings = vi.fn();
+  render(
+    <AssemblyPage
+      active
+      onSettings={vi.fn()}
+      onStudioSettings={settings}
+      onNewTask={vi.fn()}
+      onTask={vi.fn()}
+    />,
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "装配平台拒绝访问。",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "装配连接设置" }));
+  expect(settings).toHaveBeenCalledOnce();
+  expect(invoke.mock.calls.map(([command]) => command)).toEqual([
+    "assembly_get_settings",
+    "assembly_request",
+  ]);
+});
+
+it("creates, edits, configures and archives a studio project", async () => {
+  type Input = {
+    operation: string;
+    id?: string;
+    body?: Record<string, unknown>;
+  };
+  const agent = {
+    agentId: "notes",
+    displayName: "会议纪要",
+    description: "整理记录",
+    version: "1.0.0",
+    revision: 1,
+    config: {},
+    versions: [],
+  };
+  const emptyDraft = {
+    state: "empty",
+    config: null,
+    question: null,
+    pendingRequirement: null,
+    canGenerate: false,
+    basePackageDigest: null,
+  };
+  let exists = false;
+  const invoke = vi.fn(async (command: string, args: { input: Input }) => {
+    if (command !== "assembly_request") throw Error("unexpected command");
+    const input = args.input;
+    if (input.operation === "list")
+      return { items: exists ? [structuredClone(agent)] : [] };
+    if (input.operation === "agentDetail")
+      return { ...agent, messages: [], draft: emptyDraft };
+    if (input.operation === "create") {
+      exists = true;
+      return agent;
+    }
+    if (input.operation === "update") {
+      expect(input.body?.revision).toBe(agent.revision);
+      agent.revision++;
+      return agent;
+    }
+    if (input.operation === "archive") {
+      exists = false;
+      return { archived: true };
+    }
+    if (input.operation === "contract")
+      return {
+        options: {
+          skills: [{ id: "minutes@1", label: "会议技能" }],
+          mcpTools: [],
+          capabilities: [],
+          datasets: [],
+          runtimeNative: { runtime: "codex", available: true },
+        },
+      };
+    if (input.operation === "importCandidate")
+      return { packageDigest: input.body?.packageDigest };
+    throw Error("unexpected operation");
+  });
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  render(
+    <StudioWorkspace
+      active
+      endpoint="https://studio.example.net"
+      onSettings={() => {}}
+    />,
+  );
+  const button = (name: string) => screen.getByRole("button", { name });
+  fireEvent.click(button("新建智能体"));
+  fireEvent.click(screen.getByText("标识与版本"));
+  for (const [name, value] of [
+    ["智能体标识", agent.agentId],
+    ["智能体名称", agent.displayName],
+    ["职责说明 选填", agent.description],
+  ])
+    fireEvent.change(screen.getByLabelText(name), { target: { value } });
+  fireEvent.click(button("创建并装配"));
+  await screen.findByRole("log", { name: "装配对话" });
+  fireEvent.click(screen.getByRole("tab", { name: "智能体管理" }));
+  fireEvent.click(button("编辑"));
+  fireEvent.change(screen.getByLabelText("智能体名称"), {
+    target: { value: "项目会议纪要" },
+  });
+  fireEvent.click(button("保存修改"));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(
+      "assembly_request",
+      {
+        input: {
+          operation: "update",
+          id: "notes",
+          body: {
+            displayName: "项目会议纪要",
+            description: "整理记录",
+            version: "1.0.0",
+            revision: 1,
+          },
+        },
+      },
+      undefined,
+    ),
+  );
+  fireEvent.click(screen.getByRole("tab", { name: "智能体组装" }));
+  fireEvent.click(screen.getByText("项目资料、资源与版本"));
+  await waitFor(() => expect(button("资源与权限")).toBeEnabled());
+  fireEvent.click(button("资源与权限"));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /企业精选 Skill/ }),
+  );
+  fireEvent.click(screen.getByRole("checkbox", { name: /会议技能/ }));
+  fireEvent.click(button("保存资源选择"));
+  await screen.findByText("资源选择已保存。");
+  expect(invoke).toHaveBeenCalledWith(
+    "assembly_request",
+    {
+      input: {
+        operation: "update",
+        id: "notes",
+        body: expect.objectContaining({ skills: ["minutes@1"], revision: 2 }),
+      },
+    },
+    undefined,
+  );
+  fireEvent.click(button("导入候选包"));
+  fireEvent.change(screen.getByLabelText("候选 ZIP 文件"), {
+    target: {
+      files: [new File(["fixture"], "notes.zip", { type: "application/zip" })],
+    },
+  });
+  fireEvent.change(screen.getByLabelText(/封存时的程序包摘要/), {
+    target: { value: "a".repeat(64) },
+  });
+  fireEvent.click(button("核验并导入"));
+  await screen.findByText(/候选包已导入/);
+  expect(invoke).toHaveBeenCalledWith(
+    "assembly_request",
+    {
+      input: {
+        operation: "importCandidate",
+        id: "notes",
+        body: { archiveBase64: "Zml4dHVyZQ==", packageDigest: "a".repeat(64) },
+      },
+    },
+    undefined,
+  );
+  fireEvent.click(screen.getByRole("tab", { name: "智能体管理" }));
+  fireEvent.click(button("删除"));
+  fireEvent.click(button("确认删除"));
+  await screen.findByText("已从装配平台移除该智能体。");
+  expect(
+    screen.queryByRole("button", { name: "会议纪要" }),
+  ).not.toBeInTheDocument();
+});
+
+it("uses only the dedicated connection settings and clears a saved key from the form", async () => {
+  const invoke = vi.fn(async (command: string) => {
+    if (command === "assembly_get_settings")
+      return { mode: "demo", endpoint: "", hasToken: false };
+    if (command === "assembly_save_settings")
+      return {
+        mode: "live",
+        endpoint: "https://studio.example.net",
+        hasToken: true,
+      };
+    if (command !== "assembly_test_connection")
+      throw Error("unexpected command");
+  });
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  render(<StudioSettingsSection />);
+  const enabled = screen.getByLabelText("使用独立装配平台");
+  await waitFor(() => expect(enabled).toBeEnabled());
+  fireEvent.click(enabled);
+  fireEvent.change(screen.getByLabelText("装配平台地址"), {
+    target: { value: "https://studio.example.net" },
+  });
+  fireEvent.change(screen.getByLabelText("装配平台专用密钥"), {
+    target: { value: "studio-fixture" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "测试装配连接" }));
+  const input = {
+    mode: "live",
+    endpoint: "https://studio.example.net",
+    token: "studio-fixture",
+  };
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(
+      "assembly_test_connection",
+      { input },
+      undefined,
+    ),
+  );
+  const save = screen.getByRole("button", { name: "保存装配设置" });
+  await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.click(save);
+  await waitFor(() =>
+    expect(screen.getByLabelText("装配平台专用密钥")).toHaveValue(""),
+  );
+  expect(invoke).toHaveBeenCalledWith(
+    "assembly_save_settings",
+    { input },
+    undefined,
+  );
+  fireEvent.change(screen.getByLabelText("装配平台地址"), {
+    target: { value: "https://other.example.net" },
+  });
+  expect(save).toBeDisabled();
+});
+
+it("submits only studio operations for generation, trials and promotion", async () => {
+  const version = {
+    version: "1.0.0",
+    packageDigest: "a".repeat(64),
+    state: "generated",
+  };
+  const project = {
+    agentId: "alpha",
+    displayName: "Alpha",
+    description: "Reports",
+    revision: 1,
+    version: "1.0.0",
+    versions: [version],
+  };
+  let accepted = false;
+  let prepared = false;
+  const history = [
+    {
+      role: "user",
+      content: "提取报告要点",
+      operationId: "msg-1",
+      version: "1.0.0",
+      createdAt: "now",
+    },
+    {
+      role: "assistant",
+      content: "已整理要点",
+      operationId: "msg-1",
+      version: "1.0.0",
+      createdAt: "now",
+    },
+  ];
+  const invoke = vi.fn(
+    async (
+      command: string,
+      args?: { input: { operation: string; id?: string } },
+    ) => {
+      if (command === "assembly_pick_uploads")
+        return [{ upload: { id: "file-1", displayName: "本周进展.md" } }];
+      if (command === "assembly_download") return true;
+      if (command !== "assembly_request")
+        throw Error("unexpected credential route");
+      switch (args?.input.operation) {
+        case "list":
+          return { items: [project] };
+        case "agentDetail":
+          return {
+            ...project,
+            revision: prepared ? 2 : 1,
+            config: {},
+            messages: prepared ? history : [],
+            draft: {
+              state: prepared ? "ready" : "empty",
+              canGenerate: prepared,
+              config: prepared ? { description: "摘要整理" } : null,
+            },
+          };
+        case "message":
+          prepared = true;
+          return { operationId: "msg-1", state: "queued" };
+        case "generate":
+          return { operationId: "op-1", state: "queued" };
+        case "operationDetail":
+          if (args.input.id === "msg-1")
+            return {
+              operationId: "msg-1",
+              state: "completed",
+              kind: "message",
+            };
+          return {
+            kind: "generate",
+            operationId: "op-1",
+            state: "completed",
+            packageDigest: version.packageDigest,
+          };
+        case "trial":
+          return { trialId: "trial-1", taskId: "task-1", state: "testing" };
+        case "trialDetail":
+          return {
+            trialId: "trial-1",
+            state: accepted ? "accepted" : "awaiting_review",
+            readyForPromotion: accepted,
+            run: {
+              id: "trial-1",
+              state: accepted ? "accepted" : "awaiting_review",
+              packageDigest: version.packageDigest,
+              reviewId: "review-1",
+              acceptanceModel: "package_expectations",
+              assertions: [{ name: "报告格式", passed: true, required: true }],
+              businessReview: {
+                status: "needs_review",
+                criteriaIds: ["summary"],
+              },
+            },
+          };
+        case "task":
+          return {
+            task: {
+              id: "task-1",
+              state: accepted ? "accepted" : "awaiting_review",
+              goal: "总结本周进展",
+            },
+            currentReviewId: "review-1",
+            delivery: {
+              answers: [
+                { nodeKey: "node-1", title: "试跑输出", body: "已创建报告" },
+              ],
+            },
+            artifacts: [{ id: "art-1", fileName: "报告.md" }],
+          };
+        case "accept":
+          accepted = true;
+          return { trialId: "trial-1", state: "accepted" };
+        case "release":
+          return { status: "pending" };
+        case "releaseDetail":
+          return { status: "online" };
+        default:
+          throw Error("unexpected operation");
+      }
+    },
+  );
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  render(
+    <StudioWorkspace
+      active
+      endpoint="https://studio.example.net"
+      onSettings={() => {}}
+    />,
+  );
+  await screen.findByRole("button", { name: "Alpha" });
+  fireEvent.click(screen.getByRole("tab", { name: "智能体组装" }));
+  fireEvent.change(screen.getByLabelText("装配项目"), {
+    target: { value: "alpha" },
+  });
+  fireEvent.click(screen.getByRole("tab", { name: "智能体组装" }));
+  await screen.findByText("Reports");
+  fireEvent.change(screen.getByLabelText("给装配助手的消息"), {
+    target: { value: "提取报告要点" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+  await screen.findByText("已整理要点");
+  const generate = await screen.findByRole("button", {
+    name: "确认草稿并生成",
+  });
+  await waitFor(() => expect(generate).toBeEnabled());
+  fireEvent.click(generate);
+  expect(invoke).toHaveBeenCalledWith(
+    "assembly_request",
+    {
+      input: {
+        operation: "generate",
+        id: "alpha",
+        body: { revision: 2, requestId: expect.any(String) },
+      },
+    },
+    undefined,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "测试生成版本" }));
+  fireEvent.change(screen.getByLabelText("测试需求"), {
+    target: { value: "总结本周进展" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "上传本地附件" }));
+  await screen.findByText(/本周进展.md/);
+  fireEvent.click(screen.getByRole("button", { name: "启动试跑" }));
+  await screen.findByText("已提交试跑。");
+  expect(invoke).toHaveBeenCalledWith(
+    "assembly_request",
+    {
+      input: {
+        operation: "trial",
+        id: "alpha",
+        body: {
+          packageDigest: version.packageDigest,
+          goal: "总结本周进展",
+          trialMode: "standalone",
+          inputIds: ["file-1"],
+          requestId: expect.any(String),
+        },
+      },
+    },
+    undefined,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "查看试跑结果" }));
+  await screen.findByText(/已创建报告/);
+  expect(
+    screen.getByRole("button", { name: "提交工厂发布审核" }),
+  ).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "下载 报告.md" }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(
+      "assembly_download",
+      { trialId: "trial-1", artifactId: "art-1", fileName: "报告.md" },
+      undefined,
+    ),
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "认可试跑结果" })).toBeEnabled(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "认可试跑结果" }));
+  await screen.findByText("已认可试跑结果。");
+  fireEvent.click(screen.getByRole("button", { name: "提交工厂发布审核" }));
+  await screen.findByText("已提交工厂发布审核。");
+  expect(invoke).toHaveBeenCalledWith(
+    "assembly_request",
+    {
+      input: {
+        operation: "release",
+        id: "alpha",
+        body: { trialId: "trial-1" },
+      },
+    },
+    undefined,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "刷新发布状态" }));
+  await screen.findByText(/online/);
+  fireEvent.click(screen.getByRole("button", { name: "改为人工提审" }));
+  await screen.findByText("已提交工厂发布审核。");
+  expect(invoke).toHaveBeenCalledWith(
+    "assembly_request",
+    {
+      input: {
+        operation: "release",
+        id: "alpha",
+        body: {
+          packageDigest: version.packageDigest,
+          submissionMode: "manual_review",
+          trialId: "trial-1",
+        },
+      },
+    },
+    undefined,
+  );
+});
+
+it("replays an uncertain message and refreshes its revision and request ID after a native HTTP 409", async () => {
+  const project = {
+    agentId: "conflict",
+    displayName: "冲突验证",
+    description: "工作摘要",
+    version: "1.0.0",
+    revision: 1,
+    config: {},
+    versions: [],
+  };
+  let revision = 1;
+  const sends: Record<string, unknown>[] = [];
+  const nativeConflict =
+    "装配版本或试跑状态与该操作冲突，请刷新后检查。（HTTP 409）";
+  const invoke = vi.fn(
+    async (
+      _: string,
+      {
+        input,
+      }: { input: { operation: string; body?: Record<string, unknown> } },
+    ) => {
+      switch (input.operation) {
+        case "list":
+          return { items: [project] };
+        case "agentDetail":
+          return {
+            ...project,
+            revision,
+            messages: [],
+            draft: {
+              state: "ready",
+              canGenerate: true,
+              config: { description: "当前修订 " + revision },
+              basePackageDigest: null,
+            },
+          };
+        case "message":
+          sends.push(input.body!);
+          if (sends.length === 1)
+            throw "无法连接装配平台，请检查地址、网络和证书。";
+          if (sends.length === 2) {
+            revision = 2;
+            throw nativeConflict;
+          }
+          return { operationId: "ack", state: "queued" };
+        case "operationDetail":
+          return { operationId: "ack", kind: "message", state: "running" };
+        default:
+          throw Error(input.operation);
+      }
+    },
+  );
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  render(
+    <StudioWorkspace
+      active
+      endpoint="https://studio.example.net"
+      onSettings={vi.fn()}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "继续装配" }));
+  await screen.findByText("当前修订 1");
+  fireEvent.change(screen.getByRole("textbox", { name: "给装配助手的消息" }), {
+    target: { value: "使用每日记录" },
+  });
+  const send = screen.getByRole("button", { name: "发送消息" });
+  fireEvent.click(send);
+  await screen.findByText("无法连接装配平台，请检查地址、网络和证书。");
+  await waitFor(() => expect(send).toBeEnabled());
+  fireEvent.click(send);
+  await screen.findByText(nativeConflict);
+  await screen.findByText("当前修订 2");
+  await waitFor(() => expect(send).toBeEnabled());
+  fireEvent.click(send);
+  await waitFor(() => expect(sends).toHaveLength(3));
+  expect(sends[1]).toEqual(sends[0]);
+  expect(sends[2]).toMatchObject({ revision: 2, message: "使用每日记录" });
+  expect(sends[2].requestId).not.toBe(sends[1].requestId);
+});
+
+it("uses the explicitly reselected latest candidate for both preview and the next message", async () => {
+  const a = "a".repeat(64),
+    b = "b".repeat(64);
+  const project = {
+    agentId: "choice",
+    displayName: "版本选择",
+    description: "继续改进",
+    version: "1.2.0",
+    revision: 2,
+    config: {},
+    versions: [
+      { version: "1.1.0", state: "candidate", packageDigest: b },
+      { version: "1.0.0", state: "candidate", packageDigest: a },
+    ],
+  };
+  const invoke = vi.fn(
+    async (
+      _: string,
+      {
+        input,
+      }: {
+        input: {
+          operation: string;
+          body?: Record<string, unknown>;
+          basePackageDigest?: string;
+        };
+      },
+    ) => {
+      switch (input.operation) {
+        case "list":
+          return { items: [project] };
+        case "agentDetail":
+          return {
+            ...project,
+            messages: [],
+            draft: {
+              state: "ready",
+              config: { description: "沿用已有工作" },
+              canGenerate: true,
+              basePackageDigest: a,
+            },
+          };
+        case "workspace":
+          return {
+            agentId: project.agentId,
+            revision: 2,
+            files: [],
+            sourceFiles: [],
+            skipped: [],
+            basePackageDigest: input.basePackageDigest,
+          };
+        case "message":
+          return { operationId: "update-b", state: "queued" };
+        case "operationDetail":
+          return { operationId: "update-b", kind: "message", state: "running" };
+        default:
+          throw Error(input.operation);
+      }
+    },
+  );
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  render(
+    <StudioWorkspace
+      active
+      endpoint="https://studio.example.net"
+      onSettings={vi.fn()}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "继续装配" }));
+  await screen.findByRole("button", { name: "确认草稿并生成" });
+  fireEvent.click(screen.getByText("项目资料、资源与版本"));
+  const select = screen.getByLabelText(/生成基于的候选版本/);
+  expect(select).toHaveValue(a);
+  fireEvent.change(select, { target: { value: "" } });
+  expect(screen.getByRole("button", { name: "确认草稿并生成" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "项目文件" }));
+  await screen.findByRole("button", { name: "收起项目文件" });
+  expect(invoke).toHaveBeenCalledWith(
+    "assembly_request",
+    { input: { operation: "workspace", id: "choice", basePackageDigest: b } },
+    undefined,
+  );
+  fireEvent.change(screen.getByRole("textbox", { name: "给装配助手的消息" }), {
+    target: { value: "在最新的版本上改进" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(
+      "assembly_request",
+      {
+        input: {
+          operation: "message",
+          id: "choice",
+          body: expect.objectContaining({ basePackageDigest: b }),
+        },
+      },
+      undefined,
+    ),
+  );
+});
+
+it("does not fetch or display a previous version's operation when the current draft has none", async () => {
+  const project = {
+    agentId: "versions",
+    displayName: "新版草稿",
+    description: "整理工作",
+    version: "2.0.0",
+    revision: 6,
+    config: {},
+    latestOperationId: "old-1",
+    versions: [
+      { version: "1.0.0", state: "candidate", packageDigest: "a".repeat(64) },
+    ],
+  };
+  const invoke = vi.fn(
+    async (_: string, { input }: { input: { operation: string } }) => {
+      if (input.operation === "list") return { items: [project] };
+      if (input.operation === "agentDetail")
+        return {
+          ...project,
+          latestOperationId: null,
+          messages: [],
+          draft: {
+            state: "empty",
+            config: null,
+            canGenerate: false,
+            basePackageDigest: null,
+          },
+        };
+      if (input.operation === "operationDetail")
+        return {
+          operationId: "old-1",
+          kind: "generate",
+          state: "completed",
+          packageDigest: project.versions[0].packageDigest,
+        };
+      throw Error(input.operation);
+    },
+  );
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  render(
+    <StudioWorkspace
+      active
+      endpoint="https://studio.example.net"
+      onSettings={vi.fn()}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "继续装配" }));
+  await waitFor(() =>
+    expect(screen.getByRole("log", { name: "装配对话" })).toHaveTextContent(
+      "整理工作",
+    ),
+  );
+  expect(
+    invoke.mock.calls.map(([, args]) => args.input.operation),
+  ).not.toContain("operationDetail");
+  expect(screen.queryByRole("button", { name: "测试生成版本" })).toBeNull();
+  expect(screen.queryByText(/生成进度/)).toBeNull();
+});
+
+it("starts from the first message and restores a clarification without generating a candidate", async () => {
+  const brief = "做一个材料助手";
+  const question = "希望它从材料里提取什么？";
+  const emptyDraft = {
+    state: "empty",
+    config: null,
+    canGenerate: false,
+    question: null,
+    pendingRequirement: null,
+    basePackageDigest: null,
+  };
+  let agent:
+    | {
+        agentId: string;
+        displayName: string;
+        description: string;
+        version: string;
+        revision: number;
+        versions: never[];
+        config: object;
+      }
+    | undefined;
+  let asked = false;
+  const invoke = vi.fn(
+    async (
+      name: string,
+      {
+        input,
+      }: {
+        input: {
+          operation: string;
+          id?: string;
+          body?: Record<string, unknown>;
+        };
+      },
+    ) => {
+      expect(name).toBe("assembly_request");
+      switch (input.operation) {
+        case "list":
+          return { items: agent ? [agent] : [] };
+        case "create":
+          agent = {
+            agentId: String(input.body?.agentId),
+            displayName: String(input.body?.displayName),
+            description: brief,
+            version: "1.0.0",
+            revision: 1,
+            versions: [],
+            config: {},
+          };
+          return agent;
+        case "agentDetail":
+          return {
+            ...agent,
+            messages: asked
+              ? [
+                  {
+                    role: "user",
+                    content: brief,
+                    operationId: "ask",
+                    version: "1.0.0",
+                    createdAt: "now",
+                  },
+                  {
+                    role: "assistant",
+                    content: question,
+                    operationId: "ask",
+                    version: "1.0.0",
+                    createdAt: "now",
+                  },
+                ]
+              : [],
+            draft: asked
+              ? { ...emptyDraft, state: "clarification", question }
+              : emptyDraft,
+          };
+        case "message":
+          expect(input.body).toEqual({
+            message: brief,
+            requestId: expect.any(String),
+            revision: 1,
+          });
+          asked = true;
+          agent = { ...agent!, revision: 2 };
+          return { operationId: "ask", state: "queued" };
+        case "operationDetail":
+          return { operationId: "ask", kind: "message", state: "completed" };
+        default:
+          throw Error("Unexpected release or generation: " + input.operation);
+      }
+    },
+  );
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  render(
+    <StudioWorkspace
+      active
+      endpoint="https://studio.example.net"
+      onSettings={vi.fn()}
+    />,
+  );
+  await screen.findByText("还没有智能体");
+  fireEvent.click(screen.getByRole("tab", { name: "智能体组装" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "给装配助手的消息" }), {
+    target: { value: brief },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+  await waitFor(() =>
+    expect(screen.getByRole("log", { name: "装配对话" })).toHaveTextContent(
+      question,
+    ),
+  );
+  expect(screen.queryByRole("button", { name: "确认草稿并生成" })).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: "智能体管理" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /继续装配|开始装配/ }),
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("log", { name: "装配对话" })).toHaveTextContent(
+      brief,
+    ),
+  );
+  expect(screen.getByRole("log", { name: "装配对话" })).toHaveTextContent(
+    question,
+  );
+  expect(
+    invoke.mock.calls.filter(([, args]) => args.input.operation === "create"),
+  ).toHaveLength(1);
+  expect(
+    invoke.mock.calls.filter(([, args]) => args.input.operation === "generate"),
+  ).toHaveLength(0);
+});

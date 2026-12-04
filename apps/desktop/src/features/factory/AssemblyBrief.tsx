@@ -7,7 +7,7 @@ const title = "装配助手（描述智能体的工作内容由AI生成智能体
 export function AssemblyBrief({
   initialBrief,
   messages,
-  candidates,
+  candidates = [],
   reply,
   active,
   readStatus,
@@ -17,11 +17,14 @@ export function AssemblyBrief({
   onReply,
   onSubmit,
   onTest,
-  onCriteria,
+  submitLabel = "一键装配",
 }: {
   initialBrief: string;
-  messages: AssemblyDraft["messages"];
-  candidates: AssemblyDraft["candidates"];
+  messages: Pick<
+    AssemblyDraft["messages"][number],
+    "role" | "content" | "requestId" | "operationId" | "candidateId"
+  >[];
+  candidates?: Pick<AssemblyDraft["candidates"][number], "id">[];
   reply: string;
   active: boolean;
   readStatus?: string;
@@ -30,8 +33,8 @@ export function AssemblyBrief({
   pending?: string;
   onReply: (text: string) => void;
   onSubmit: () => void;
-  onTest: (candidateId: string) => void;
-  onCriteria: () => void;
+  onTest?: (candidateId: string) => void;
+  submitLabel?: string;
 }) {
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -105,7 +108,7 @@ export function AssemblyBrief({
                   }
                   role={message.role}
                   onTest={
-                    build && buildIds.has(build)
+                    build && buildIds.has(build) && onTest
                       ? () => onTest(build)
                       : undefined
                   }
@@ -147,21 +150,13 @@ export function AssemblyBrief({
           }}
         />
         <div className="studio-composer-actions">
-          <button
-            type="button"
-            className="ui-action ui-quiet ui-small"
-            onClick={onCriteria}
-            disabled={Boolean(readStatus)}
-          >
-            验收条件
-          </button>
           <small>Ctrl + Enter 发送</small>
           <button
             type="submit"
             className="ui-action ui-primary"
             disabled={!ready}
           >
-            <ControlIcon name="layers" /> 一键装配
+            <ControlIcon name="layers" /> {submitLabel}
           </button>
         </div>
       </form>

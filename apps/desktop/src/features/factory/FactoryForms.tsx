@@ -1,5 +1,5 @@
 import { FeedbackNotice } from "../../components/FeedbackNotice";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { TaskAuthorization, useTaskAuthorization } from "./TaskAuthorization";
 import type { TaskScope } from "./assembly-model";
 import { factoryApi } from "./factory-client";
@@ -9,15 +9,19 @@ import {
 } from "./FactoryAttachments";
 import { Modal, useAction } from "./FactoryControls";
 import type { OpenTask } from "./factory-model";
+import type { TransactionLink } from "./FactoryTransactions";
+import { transactionRoot } from "./factory-routes";
 
 export function RequirementForm({
   seed,
+  transaction,
   onClose,
   onCreated,
   refresh,
   stale,
 }: {
   seed?: TaskScope;
+  transaction?: TransactionLink;
   onClose: () => void;
   onCreated: OpenTask;
   refresh: () => void;
@@ -25,12 +29,13 @@ export function RequirementForm({
 }) {
   const attachments = useFactoryAttachments();
   const auth = useTaskAuthorization(seed);
+  const lastSubmission = useRef<{ body: string; key: string } | null>(null);
   const [goal, setGoal] = useState(""),
     [manual, setManual] = useState(true),
     action = useAction(refresh);
   return (
     <Modal
-      title="新建需求"
+      title={transaction ? "在事务中提工单" : "新建需求"}
       closeDisabled={action.busy || attachments.busy}
       onClose={() => {
         if (!action.busy && !attachments.busy) onClose();
@@ -49,16 +54,33 @@ export function RequirementForm({
             return;
           void action.run(async () => {
             const inputIds = await attachments.resolveIds();
-            const result = await factoryApi.post<{
-              taskId: string;
-              state: string;
-            }>("/v1/tasks", {
+            const body = {
               goal: auth.goal(goal.trim()),
               acceptanceMode: manual ? "human_review" : "platform_auto",
               sourceSystem: "qizhi_desktop",
               ...auth.body,
               ...(inputIds.length ? { inputIds } : {}),
-            });
+            };
+            if (transaction) {
+              const serialized = JSON.stringify([transaction.id, body]);
+              if (lastSubmission.current?.body !== serialized)
+                lastSubmission.current = {
+                  body: serialized,
+                  key: crypto.randomUUID(),
+                };
+            }
+            const result = await factoryApi.post<{
+              taskId: string;
+              state: string;
+            }>(
+              transaction
+                ? `${transactionRoot}/${encodeURIComponent(transaction.id)}/tasks`
+                : "/v1/tasks",
+              body,
+              transaction && lastSubmission.current
+                ? { idempotencyKey: lastSubmission.current.key }
+                : undefined,
+            );
             if (!result.taskId)
               throw new Error(
                 "中台已响应，但没有返回工单号，请刷新接待大厅核对提交记录",
@@ -68,6 +90,7 @@ export function RequirementForm({
           });
         }}
       >
+        {transaction && <p>所属事务 · {transaction.name}</p>}
         <label>
           需求内容
           <textarea

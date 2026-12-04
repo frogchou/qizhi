@@ -97,6 +97,7 @@ export async function installAssemblyFixture(page: Page) {
     };
     const draft = {
       id: "quote-draft",
+      trialModes: ["standalone", "test_transaction"],
       revision: 1,
       description: "核对五月生效的报价",
       updatedAt: now,
@@ -363,6 +364,36 @@ export async function installAssemblyFixture(page: Page) {
       if (derived && path === base + "/" + derived.id)
         return structuredClone(derived);
       if (path === base + "/quote-draft") {
+        if (window.factoryLiveFixture.pendingRequirement)
+          return {
+            ...structuredClone(draft),
+            revision: draft.revision + 1,
+            config: { ...draft.config, displayName: "报价复核助手" },
+            suggestions: {
+              ...draft.suggestions,
+              pendingRequirement: {
+                requirement: "原地修改已归档的报价单",
+                reason: "归档报价单仅供读取。",
+              },
+            },
+            messages: [
+              {
+                role: "assistant",
+                content: "已保存名称和职责。",
+                outcome: "partial",
+                operationId: "partial-1",
+              },
+            ],
+            operations: [
+              {
+                id: "partial-1",
+                kind: "suggest",
+                state: "completed",
+                createdAt: now,
+              },
+            ],
+            candidates: [],
+          };
         if (window.factoryLiveFixture.png)
           return {
             ...structuredClone(draft),
@@ -547,11 +578,19 @@ export async function installAssemblyFixture(page: Page) {
           ],
         };
       if (path.endsWith("/runs")) {
-        const run = {
-          id: "run-one",
+        const inTransaction = body.trialMode === "test_transaction";
+        const ordinal = draft.runs.length + 1;
+        const run: AssemblyRun = {
+          id: inTransaction ? "transaction-run-" + ordinal : "run-one",
           candidateId: String(body.candidateId),
           packageDigest: candidate.packageDigest,
-          taskId: "trial-order",
+          taskId: inTransaction
+            ? "transaction-order-" + ordinal
+            : "trial-order",
+          trialMode: inTransaction ? "test_transaction" : "standalone",
+          transactionId: inTransaction
+            ? "test-tx-" + String(body.candidateId)
+            : null,
           state: "awaiting_user_input",
           accepted: false,
           createdAt: now,
@@ -627,6 +666,7 @@ export async function installAssemblyFixture(page: Page) {
         })) as Record<string, unknown>;
         return {
           ...detail,
+          workOrderKind: "assembly_trial",
           task: {
             ...(detail.task as object),
             id: "trial-order",

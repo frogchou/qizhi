@@ -73,13 +73,40 @@ pub(super) fn validate(method: &str, path: &str) -> Result<(), String> {
         .map_or((path, None), |(a, b)| (a, Some(b)));
     let parts: Vec<_> = route.split('/').collect();
     let allowed = match (method, parts.as_slice(), query) {
+        ("GET" | "POST", ["", "v1", "transactions"], None) => true,
+        ("GET" | "PATCH", ["", "v1", "transactions", id], None)
+        | ("POST", ["", "v1", "transactions", id, "tasks" | "materials"], None) => valid_id(id),
+        (
+            "GET",
+            [
+                "",
+                "v1",
+                "transactions",
+                id,
+                "pages",
+                "tasks" | "memory",
+                cursor,
+            ],
+            None,
+        ) => valid_id(id) && cursor.len() == 36 && uuid::Uuid::parse_str(cursor).is_ok(),
         ("GET", ["", "v1", "factory", name], query) if collection(name) || *name == "changes" => {
             query.is_none_or(|q| valid_query(name, q))
         }
         ("GET", ["", "v1", "factory", "overview"], None) => true,
         ("GET" | "POST", ["", "v1", "factory", "assemblies" | "assembly-resources"], None) => true,
         ("GET", ["", "v1", "factory", "assemblies", draft], None) => valid_id(draft),
-        ("GET", ["", "v1", "factory", "assemblies", draft, "workspace"], None)
+        (
+            "GET",
+            [
+                "",
+                "v1",
+                "factory",
+                "assemblies",
+                draft,
+                "workspace" | "fixed-case-baseline",
+            ],
+            None,
+        )
         | (
             "POST",
             [
@@ -239,12 +266,42 @@ pub(super) fn artifact(task: &str, artifact: &str) -> Result<String, String> {
     Ok(format!("/v1/tasks/{task}/artifacts/{artifact}"))
 }
 
+pub(super) fn transaction_result(id: &str, memory_id: &str, index: u32) -> Result<String, String> {
+    if !valid_id(id) || !valid_id(memory_id) {
+        return Err(INVALID.to_owned());
+    }
+    Ok(format!("/v1/transactions/{id}/results/{memory_id}/{index}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn allows_only_expected_routes_and_query_parameters() {
+        assert!(validate("GET", "/v1/transactions").is_ok());
+        assert!(validate("POST", "/v1/transactions").is_ok());
+        assert!(validate("GET", "/v1/transactions/t").is_ok());
+        assert!(validate("PATCH", "/v1/transactions/t").is_ok());
+        assert!(validate("POST", "/v1/transactions/t/tasks").is_ok());
+        assert!(validate("POST", "/v1/transactions/t/materials").is_ok());
+        assert!(validate("GET", "/v1/transactions/t/materials").is_err());
+        assert!(
+            validate(
+                "GET",
+                "/v1/transactions/t/pages/tasks/f3779599-5296-44c1-9576-e664261364ab"
+            )
+            .is_ok()
+        );
+        assert!(validate("GET", "/v1/transactions/t/pages/tasks/%2F").is_err());
+        assert!(validate("PATCH", "/v1/transactions").is_err());
+        assert!(validate("POST", "/v1/transactions/../tasks").is_err());
+        assert!(validate("GET", "/v1/transactions/t/results/m/0").is_err());
+        assert!(transaction_result("t", "../m", 0).is_err());
+        assert_eq!(
+            transaction_result("t", "m", 0).unwrap(),
+            "/v1/transactions/t/results/m/0"
+        );
         for path in [
             "/v1/factory/changes?after=ab.x-_2&waitMs=25000",
             "/v1/factory/quality?state=awaiting_review&offset=20&limit=5",
@@ -256,6 +313,7 @@ mod tests {
             "/v1/factory/assemblies/options",
             "/v1/factory/assemblies/draft",
             "/v1/factory/assemblies/draft/workspace",
+            "/v1/factory/assemblies/draft/fixed-case-baseline",
             "/v1/factory/assemblies/draft/candidates/snapshot/source",
             "/v1/factory/assembly-resources",
             "/v1/factory/assembly-resources/skill/rules/1.2.0",

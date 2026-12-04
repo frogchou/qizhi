@@ -79,13 +79,36 @@ export type Agent = {
   approvedAt?: string | null;
   capabilities: { name: string; description: string }[];
   runningCount: number;
-  assembly?: {
-    draftId: string;
-    candidateId: string;
-    runId: string;
-    packageDigest: string;
-  } | null;
+  assembly?:
+    | InternalAssembly
+    | {
+        packageDigest: string;
+        submission:
+          | {
+              mode: "manual_review";
+              testState?: string;
+              trialId?: string;
+              businessReview?: string;
+            }
+          | {
+              mode: "verified_trial";
+              trialId: string;
+              taskId?: string;
+              acceptedAt?: string;
+            };
+        draftId?: string;
+        candidateId?: string;
+        runId?: null;
+      }
+    | null;
   integrityIssue?: string | null;
+};
+export type InternalAssembly = {
+  draftId: string;
+  candidateId: string;
+  runId: string;
+  packageDigest: string;
+  submission?: never;
 };
 export type Quality = {
   id: string;
@@ -275,11 +298,23 @@ export type TaskDelivery = {
   }[];
   artifactIds: string[];
   supportingArtifactIds: string[];
+  previousArtifactIds?: string[];
+};
+export type WorkOrderNote = {
+  id: string;
+  nodeKey: string;
+  revision: number;
+  text: string;
+  createdAt: string;
 };
 export type TaskDetail = {
+  isAssemblyTrial?: boolean;
+  workOrderKind?: "assembly_trial" | "transaction" | "standalone";
+  notes?: WorkOrderNote[];
   delivery?: TaskDelivery;
   task: {
     id: string;
+    transaction_id?: string | null;
     goal: string;
     state: string;
     source_system?: string;
@@ -318,6 +353,9 @@ export type TaskDetail = {
     key: string;
     label: string;
     state: string;
+    startedAt?: string | null;
+    endedAt?: string | null;
+    durationMs?: number | null;
     details?: string[];
   }[];
   artifacts: {
@@ -334,6 +372,7 @@ export type TaskDetail = {
   }[];
   acceptanceRounds: Round[];
   currentReviewId?: string | null;
+  retryableTrialRevisionId?: string | null;
   revisions?: {
     id: string;
     revisionNumber: number;
@@ -348,6 +387,8 @@ export type TaskDetail = {
     id: string;
     displayName: string;
     sourceType: string;
+    sourceRef?: { transactionId?: string };
+    provenance?: { transactionId?: string };
     createdAt: string;
   }[];
   interactions?: TaskInteraction[];
@@ -413,6 +454,20 @@ const states: Record<string, string> = {
   stopping: "停止中",
   interrupted: "已中断",
   awaiting_review: "待人工验收",
+  not_run: "未试跑",
+  other: "其他状态",
+  not_started: "未试跑",
+  testing: "试跑中",
+  stopped: "已停止",
+  rejected: "已退回",
+  needs_review: "待人工核实",
+  no_criteria: "没有验收项",
+  no_evidence: "缺少交付证据",
+  legacy_unverified: "旧记录待核实",
+  human_confirmed: "已人工确认",
+  candidate_incomplete: "候选执行未完成",
+  native_session_missing: "缺少运行时执行记录",
+  native_file_missing: "缺少原生文件交付",
   pending_review: "待审核",
   awaiting_user_input: "待补充输入",
   pending: "待处理",

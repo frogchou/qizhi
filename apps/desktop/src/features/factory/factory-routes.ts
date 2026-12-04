@@ -11,8 +11,12 @@ export const factoryCollections = [
 ] as const;
 type Collection = (typeof factoryCollections)[number];
 type Assembly = "/v1/factory/assemblies";
+export const transactionRoot = "/v1/transactions";
+export type TransactionPath = `${typeof transactionRoot}/${string}`;
 type Resources = "/v1/factory/assembly-resources";
 export type FactoryReadPath =
+  | typeof transactionRoot
+  | TransactionPath
   | Assembly
   | Resources
   | `${Assembly}/${string}`
@@ -25,6 +29,8 @@ export type FactoryReadPath =
   | "/v1/agents"
   | `/v1/tasks/${string}`;
 export type FactoryWritePath =
+  | typeof transactionRoot
+  | `${TransactionPath}/${"tasks" | "materials"}`
   | Assembly
   | Resources
   | `${Assembly}/${string}/${"save" | "suggest" | "generate" | "delete" | "runs" | "publish"}`
@@ -102,6 +108,30 @@ export function validFactoryRoute(
   const segments = (mark < 0 ? path : path.slice(0, mark)).slice(4).split("/");
   const [group, a, b, c, d, e] = segments;
   const length = segments.length;
+  if (group === "transactions") {
+    if (mark >= 0) return false;
+    if (length === 1) return method === "GET" || method === "POST";
+    if (!safeFactoryId(a)) return false;
+    if (length === 2) return method === "GET" || method === "PATCH";
+    if (b === "pages")
+      return (
+        method === "GET" &&
+        length === 5 &&
+        (c === "tasks" || c === "memory") &&
+        /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(d)
+      );
+    if (method === "POST")
+      return length === 3 && (b === "tasks" || b === "materials");
+    return (
+      artifact &&
+      method === "GET" &&
+      length === 5 &&
+      b === "results" &&
+      safeFactoryId(c) &&
+      /^(?:0|[1-9]\d{0,9})$/.test(d) &&
+      Number(d) <= 4294967295
+    );
+  }
   if (
     group === "factory" &&
     (a === "assemblies" || a === "assembly-resources")
@@ -120,7 +150,7 @@ export function validFactoryRoute(
     if (method === "GET")
       return (
         length === 3 ||
-        (length === 4 && c === "workspace") ||
+        (length === 4 && (c === "workspace" || c === "fixed-case-baseline")) ||
         (length === 6 &&
           c === "candidates" &&
           safeFactoryId(d) &&

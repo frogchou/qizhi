@@ -61,8 +61,30 @@ pub(super) struct Auth {
 pub(super) struct ConnectionStore<S> {
     database: Database,
     secrets: S,
+    service: ConnectionService,
     // Each snapshot uses a matching address and credential, even during rotation.
     lock: Mutex<()>,
+}
+
+#[derive(Clone, Copy)]
+enum ConnectionService {
+    Factory,
+    Assembly,
+}
+
+impl ConnectionService {
+    fn table(self) -> &'static str {
+        match self {
+            Self::Factory => "factory_connection",
+            Self::Assembly => "assembly_connection",
+        }
+    }
+    fn credential_prefix(self) -> &'static str {
+        match self {
+            Self::Factory => "qizhi/factory",
+            Self::Assembly => "qizhi/assembly",
+        }
+    }
 }
 
 impl<S: SecretStore> ConnectionStore<S> {
@@ -70,21 +92,41 @@ impl<S: SecretStore> ConnectionStore<S> {
         Self {
             database,
             secrets,
+            service: ConnectionService::Factory,
             lock: Mutex::new(()),
         }
     }
 
+    pub fn assembly(database: Database, secrets: S) -> Self {
+        Self {
+            service: ConnectionService::Assembly,
+            ..Self::new(database, secrets)
+        }
+    }
+
     fn read(&self) -> Result<Stored, String> {
-        self.database.with_connection(|db| {
-            db.query_row("SELECT mode, endpoint, credential_reference FROM factory_connection WHERE id=1", [], |row| {
-                let mode = match row.get::<_, String>(0)?.as_str() {
-                    "demo" => Mode::Demo,
-                    "live" => Mode::Live,
-                    _ => return Err(rusqlite::Error::InvalidQuery),
-                };
-                Ok(Stored { mode, endpoint: row.get(1)?, reference: row.get(2)? })
-            }).optional()
-        }).map(Option::unwrap_or_default).map_err(|_| STORAGE.to_owned())
+        let query = format!(
+            "SELECT mode, endpoint, credential_reference FROM {} WHERE id=1",
+            self.service.table()
+        );
+        self.database
+            .with_connection(|db| {
+                db.query_row(&query, [], |row| {
+                    let mode = match row.get::<_, String>(0)?.as_str() {
+                        "demo" => Mode::Demo,
+                        "live" => Mode::Live,
+                        _ => return Err(rusqlite::Error::InvalidQuery),
+                    };
+                    Ok(Stored {
+                        mode,
+                        endpoint: row.get(1)?,
+                        reference: row.get(2)?,
+                    })
+                })
+                .optional()
+            })
+            .map(Option::unwrap_or_default)
+            .map_err(|_| STORAGE.to_owned())
     }
 
     pub fn settings(&self) -> Result<Settings, String> {
@@ -124,7 +166,7 @@ impl<S: SecretStore> ConnectionStore<S> {
                 return Err(ADDRESS.to_owned());
             }
             validate_token(token)?;
-            let key = format!("qizhi/factory/{}", Uuid::new_v4());
+            let key = format!("{}/{}", self.service.credential_prefix(), Uuid::new_v4());
             self.secrets
                 .put(&key, token)
                 .map_err(|error| credential_message(error, STORAGE))?;
@@ -152,7 +194,8 @@ impl<S: SecretStore> ConnectionStore<S> {
         }
 
         let write = self.database.with_connection(|db| {
-            db.execute("INSERT INTO factory_connection(id, mode, endpoint, credential_reference) VALUES (1, ?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET mode=excluded.mode, endpoint=excluded.endpoint, credential_reference=excluded.credential_reference", (input.mode.as_str(), &endpoint, reference))?;
+            let query = format!("INSERT INTO {}(id, mode, endpoint, credential_reference) VALUES (1, ?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET mode=excluded.mode, endpoint=excluded.endpoint, credential_reference=excluded.credential_reference", self.service.table());
+            db.execute(&query, (input.mode.as_str(), &endpoint, reference))?;
             Ok(())
         });
         if write.is_err() {
@@ -271,6 +314,32 @@ mod tests {
         ] {
             assert!(normalize_endpoint(value).is_err(), "{value}");
         }
+    }
+
+    #[test]
+    fn configured_services_keep_separate_credentials_even_on_the_same_origin() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = Database::open(&directory.path().join("config.sqlite")).unwrap();
+        let secrets = FakeSecretStore::default();
+        let factory = ConnectionStore::new(db.clone(), secrets.clone());
+        let studio = ConnectionStore::assembly(db, secrets);
+        let url = "http://127.0.0.1:3010";
+        factory
+            .save(input(Mode::Live, url, "factory-only"))
+            .unwrap();
+        assert!(!studio.settings().unwrap().has_token);
+        assert!(studio.for_test(input(Mode::Live, url, "")).is_err());
+        studio.save(input(Mode::Live, url, "studio-only")).unwrap();
+        assert_eq!(studio.for_live().unwrap().token, "studio-only");
+        assert_eq!(factory.for_live().unwrap().token, "factory-only");
+        assert!(
+            studio
+                .for_test(input(Mode::Live, "http://127.0.0.1:3020", ""))
+                .is_err()
+        );
+        studio.save(input(Mode::Demo, "", "")).unwrap();
+        assert!(studio.for_live().is_err());
+        assert_eq!(factory.for_live().unwrap().token, "factory-only");
     }
 
     #[test]

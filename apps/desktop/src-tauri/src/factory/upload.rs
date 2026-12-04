@@ -48,9 +48,16 @@ fn client() -> Result<Client, String> {
         .build()
         .map_err(|_| "无法建立工厂附件连接。".into())
 }
+#[derive(Clone, Copy)]
+enum UploadTarget {
+    Factory,
+    Assembly,
+}
+
 fn upload(
     client: &Client,
     auth: &Auth,
+    target: UploadTarget,
     display_name: &str,
     file: File,
     basket: Option<(&str, &str, &str)>,
@@ -65,8 +72,12 @@ fn upload(
         .checked_add(head.len() as u64 + tail.len() as u64)
         .ok_or("附件过大。")?;
     let body = Cursor::new(head).chain(file).chain(Cursor::new(tail));
+    let route = match target {
+        UploadTarget::Factory => "/v1/task-inputs/uploads",
+        UploadTarget::Assembly => "/v1/assembly/uploads",
+    };
     let mut request = client
-        .post(format!("{}/v1/task-inputs/uploads", auth.endpoint))
+        .post(format!("{}{route}", auth.endpoint))
         .bearer_auth(&auth.token)
         .header("Accept", "application/json")
         .header(
@@ -127,6 +138,7 @@ pub async fn factory_upload_basket_item(
         upload(
             &client()?,
             &auth,
+            UploadTarget::Factory,
             &item.display_name,
             snapshot.file,
             Some((&item.id, &item.kind, &item.sha256)),
@@ -141,6 +153,26 @@ pub async fn factory_pick_uploads(
     state: State<'_, FactoryBridge>,
 ) -> Result<Vec<PickedUpload>, String> {
     let auth = state.connection.for_live()?;
+    pick_uploads(app, auth, UploadTarget::Factory).await
+}
+
+#[tauri::command]
+pub async fn assembly_pick_uploads(
+    app: tauri::AppHandle,
+    state: State<'_, FactoryBridge>,
+) -> Result<Vec<PickedUpload>, String> {
+    let auth = state
+        .assembly
+        .for_live()
+        .map_err(|_| "请检查装配平台连接设置。")?;
+    pick_uploads(app, auth, UploadTarget::Assembly).await
+}
+
+async fn pick_uploads(
+    app: tauri::AppHandle,
+    auth: Auth,
+    target: UploadTarget,
+) -> Result<Vec<PickedUpload>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let client = client()?;
         let selected = app
@@ -159,7 +191,7 @@ pub async fn factory_pick_uploads(
                             .and_then(|n| n.to_str())
                             .unwrap_or("本地附件"),
                     );
-                    upload(&client, &auth, &name, selected_file(&path)?, None)
+                    upload(&client, &auth, target, &name, selected_file(&path)?, None)
                 })();
                 match result {
                     Ok(upload) => PickedUpload {
@@ -198,7 +230,7 @@ mod tests {
         let hash = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(data));
         let remote_hash = hash.clone();
         let server = thread::spawn(move || {
-            for index in 0..2 {
+            for index in 0..3 {
                 let (mut socket, _) = listener.accept().unwrap();
                 let mut reader = BufReader::new(&mut socket);
                 let mut headers = String::new();
@@ -211,8 +243,13 @@ mod tests {
                     headers += &line;
                 }
                 let lower = headers.to_ascii_lowercase();
-                assert!(lower.starts_with("post /v1/task-inputs/uploads"));
-                assert!(lower.contains("authorization: bearer test-only"));
+                let (route, token) = if index == 2 {
+                    ("/v1/assembly/uploads", "assembly-only")
+                } else {
+                    ("/v1/task-inputs/uploads", "test-only")
+                };
+                assert!(lower.starts_with(&format!("post {route}")));
+                assert!(lower.contains(&format!("authorization: bearer {token}")));
                 assert_eq!(
                     lower.contains("x-qizhi-source-type: ragflow_chunk"),
                     index == 0
@@ -245,15 +282,24 @@ mod tests {
         let path = dir.path().join("研究.md");
         std::fs::write(&path, data).unwrap();
         let client = client().unwrap();
-        let auth = Auth {
-            endpoint,
-            token: "test-only".into(),
-        };
         let item = Uuid::new_v4().to_string();
-        for origin in [Some((item.as_str(), "ragflowChunk", hash.as_str())), None] {
+        for (origin, target, token) in [
+            (
+                Some((item.as_str(), "ragflowChunk", hash.as_str())),
+                UploadTarget::Factory,
+                "test-only",
+            ),
+            (None, UploadTarget::Factory, "test-only"),
+            (None, UploadTarget::Assembly, "assembly-only"),
+        ] {
+            let auth = Auth {
+                endpoint: endpoint.clone(),
+                token: token.into(),
+            };
             let result = upload(
                 &client,
                 &auth,
+                target,
                 "研究.md",
                 selected_file(&path).unwrap(),
                 origin,
