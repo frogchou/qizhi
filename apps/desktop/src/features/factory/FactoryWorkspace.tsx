@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { FeedbackNotice } from "../../components/FeedbackNotice";
 import { FactoryPage } from "./FactoryPage";
 import { useFactoryMode } from "./factory-client";
@@ -22,12 +22,29 @@ type FactoryWorkspaceProps = {
 };
 
 export function FactoryWorkspace(props: FactoryWorkspaceProps) {
-  if (MacCampus && props.desktopPlatform === "macos" && !props.initialTarget) {
+  const [view, setView] = useState<"campus" | "workbench" | "new">("campus");
+  useEffect(() => {
+    if (!props.active) setView("campus");
+  }, [props.active]);
+
+  const canSwitch = props.desktopPlatform === "macos" && !props.initialTarget;
+  if (MacCampus && canSwitch) {
     if (!props.active) return null;
+    if (view === "campus")
+      return (
+        <Suspense fallback={<p role="status">正在载入园区…</p>}>
+          <MacCampus
+            onOpenWorkbench={() => setView("workbench")}
+            onCreateTask={() => setView("new")}
+          />
+        </Suspense>
+      );
     return (
-      <Suspense fallback={<p role="status">正在载入园区…</p>}>
-        <MacCampus />
-      </Suspense>
+      <ConnectedFactoryWorkspace
+        {...props}
+        initialTarget={view === "new" ? { kind: "new" } : undefined}
+        onOpenCampus={() => setView("campus")}
+      />
     );
   }
   return <ConnectedFactoryWorkspace {...props} />;
@@ -40,10 +57,18 @@ function ConnectedFactoryWorkspace({
   onOpenSettings,
   onOpenDraft,
   onOpenStudioAgent,
-}: FactoryWorkspaceProps) {
+  onOpenCampus,
+}: FactoryWorkspaceProps & { onOpenCampus?: () => void }) {
   const connection = useFactoryMode();
   if (connection.mode === "demo")
-    return <FactoryPage active={active} onOpenKnowledge={onOpenKnowledge} />;
+    return (
+      <FactoryPage
+        active={active}
+        initialCreate={initialTarget?.kind === "new"}
+        onOpenKnowledge={onOpenKnowledge}
+        onOpenCampus={onOpenCampus}
+      />
+    );
   if (!active) return null;
   if (connection.mode === "live")
     return (
@@ -59,6 +84,7 @@ function ConnectedFactoryWorkspace({
           }
           onOpenDraft(connection.endpoint, await prepareAgentUpgrade(agent));
         }}
+        onOpenCampus={onOpenCampus}
         onKnowledge={onOpenKnowledge}
         onSettings={onOpenSettings}
       />
@@ -67,6 +93,15 @@ function ConnectedFactoryWorkspace({
     <section className="fc fc-connection">
       <header className="fc-head">
         <h1>智能工厂</h1>
+        {onOpenCampus && (
+          <button
+            type="button"
+            className="ui-action ui-quiet"
+            onClick={onOpenCampus}
+          >
+            返回 3D 园区
+          </button>
+        )}
       </header>
       <div className="live-connection-card">
         <h2>

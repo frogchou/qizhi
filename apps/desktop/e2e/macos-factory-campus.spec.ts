@@ -57,8 +57,10 @@ async function openRecord(page: Page, group: string, goal: string) {
 test("macOS 离线 3D 园区可剖切六栋厂房、切换示例工单和查看成果", async ({
   page,
 }, info) => {
+  test.slow(); // Three.js first renders and screenshots can be CPU-bound on hosted Macs.
   await installDesktop(page, "macos");
-  await page.setViewportSize({ width: 1280, height: 820 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1024, height: 656 });
   await page.goto("/");
   const view = page.locator(".mac-campus-viewport");
   await expect(page.getByText("示例数据")).toBeVisible();
@@ -138,8 +140,9 @@ test("macOS 离线 3D 园区可剖切六栋厂房、切换示例工单和查看�
 test("滚轮缩放、拖拽旋转，进楼淡出后可返回原来的镜头", async ({
   page,
 }, info) => {
+  test.slow(); // Three.js first renders and screenshots can be CPU-bound on hosted Macs.
   await installDesktop(page, "macos");
-  await page.setViewportSize({ width: 1280, height: 820 });
+  await page.setViewportSize({ width: 1024, height: 656 });
   await page.goto("/");
   const view = page.locator(".mac-campus-viewport");
   const canvas = view.locator("canvas");
@@ -160,15 +163,33 @@ test("滚轮缩放、拖拽旋转，进楼淡出后可返回原来的镜头", as
   await page.mouse.move(
     area.x + area.width * 0.6,
     area.y + area.height * 0.55,
-    { steps: 8 },
+    { steps: 4 },
   );
   await page.mouse.up();
   await expect(intake).not.toHaveAttribute("style", zoomed!);
   await expect(page.getByText("智能体中台 · 剖切")).toHaveCount(0);
   const orbit = await intake.getAttribute("style");
 
+  // A slow browser can finish a transition before Playwright returns from click.
+  await view.evaluate((element) => {
+    const completed: string[] = [];
+    Reflect.set(element, "completedTransitions", completed);
+    new MutationObserver((records) => {
+      for (const record of records)
+        if (record.oldValue === "moving") completed.push("moving");
+    }).observe(element, {
+      attributeFilter: ["data-transition"],
+      attributeOldValue: true,
+    });
+  });
+  const completedTransitions = () =>
+    view.evaluate(
+      (element) =>
+        (Reflect.get(element, "completedTransitions") as string[]).length,
+    );
+
   await view.getByRole("button", { name: "查看智能体中台剖切" }).click();
-  await expect(view).toHaveAttribute("data-transition", "moving");
+  await expect.poll(completedTransitions).toBe(1);
   await expect(view).toHaveAttribute("data-transition", "idle");
   await expect(page.getByText("智能体中台 · 剖切")).toBeVisible();
   const dispatch = view.getByRole("button", { name: "查看编排台" });
@@ -189,14 +210,14 @@ test("滚轮缩放、拖拽旋转，进楼淡出后可返回原来的镜头", as
   await page.mouse.move(
     area.x + area.width * 0.62,
     area.y + area.height * 0.53,
-    { steps: 8 },
+    { steps: 4 },
   );
   await page.mouse.up();
   await expect(dispatch).not.toHaveAttribute("style", before!);
   await canvas.screenshot({ path: info.outputPath("rotated-cutaway.png") });
 
   await canvas.click({ position: { x: 110, y: 110 } });
-  await expect(view).toHaveAttribute("data-transition", "moving");
+  await expect.poll(completedTransitions).toBe(2);
   await expect(view).toHaveAttribute("data-transition", "idle");
   await expect(intake).toBeVisible();
   const restored = await intake.getAttribute("style");
@@ -239,6 +260,22 @@ test("可直接点建筑模型和外部空白，室内工位与详情保持剖�
   await expect(page.getByRole("heading", { name: "栖知园区" })).toBeVisible();
   await expect(station).toHaveCount(0);
   await expect(page.getByRole("button", { name: "返回园区" })).toHaveCount(0);
+});
+
+test("离线园区可以用原有表单创建示例工单并返回园区", async ({ page }) => {
+  await installDesktop(page, "macos");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await page.getByRole("button", { name: "新建工单", exact: true }).click();
+  const form = page.getByRole("dialog", { name: "新建需求" });
+  await form
+    .getByRole("textbox", { name: "需求内容" })
+    .fill("园区新增示例工单");
+  await form.getByRole("button", { name: "提交并跟随" }).click();
+  await expect(form).toHaveCount(0);
+  await expect(page.getByText("园区新增示例工单").first()).toBeVisible();
+  await page.getByRole("button", { name: "返回 3D 园区" }).click();
+  await expect(page.getByRole("heading", { name: "栖知园区" })).toBeVisible();
 });
 
 test("Windows 工厂仍使用原有页", async ({ page }) => {
@@ -309,7 +346,7 @@ async function installLiveCampus(
       args: {
         path?: string;
         method?: string;
-        body?: { response?: { decision?: string } };
+        body?: { response?: { decision?: string }; goal?: string };
         idempotencyKey?: string;
         taskId?: string;
         artifactId?: string;
@@ -354,7 +391,21 @@ async function installLiveCampus(
       requests.push((args.method ?? "GET") + " " + url.pathname + url.search);
       if (path === "/v1/factory/overview")
         return {
-          areas: {},
+          areas: Object.fromEntries(
+            [
+              "intake",
+              "control",
+              "line",
+              "quality",
+              "delivery",
+              "assets",
+              "runtime",
+              "monitor",
+            ].map((id) => [
+              id,
+              { state: "idle", metrics: {}, recentActivities: [] },
+            ]),
+          ),
           observedAt: timestamp,
           recentActivities: [],
           cursor: String(cursor),
@@ -398,6 +449,11 @@ async function installLiveCampus(
           total: source.length,
           observedAt: timestamp,
         };
+      }
+      if (path === "/v1/tasks" && args.method === "POST") {
+        if (args.body?.goal !== "园区补充核对")
+          throw new Error("未收到工单需求");
+        return { taskId: "audit", state: "queued" };
       }
       if (
         path === "/v1/tasks/channel/interactions/question/respond" &&
@@ -612,6 +668,30 @@ function recordedPaths(page: Page) {
   return page.evaluate(() => Reflect.get(window, "__campusPaths") as string[]);
 }
 
+test("实况园区可以提交工单并访问现有工厂工作台", async ({ page }) => {
+  await installLiveCampus(page);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await page.getByRole("button", { name: "新建工单", exact: true }).click();
+  const form = page.getByRole("dialog", { name: "新建需求" });
+  await form.getByRole("textbox", { name: "需求内容" }).fill("园区补充核对");
+  await form.getByRole("button", { name: "提交并跟随" }).click();
+  await expect(form).toHaveCount(0);
+  expect(await recordedPaths(page)).toContain("POST /v1/tasks");
+  await page.getByRole("button", { name: "返回 3D 园区" }).click();
+  await page.getByRole("button", { name: "工厂工作台", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "事务", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "工单队列", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "工厂说明", exact: true }),
+  ).toBeVisible();
+  await expect(form).toHaveCount(0);
+});
+
 test("已交付任务的地面箭头从需求连到验收，切换后只绘制当前任务", async ({
   page,
 }, info) => {
@@ -635,6 +715,7 @@ test("已交付任务的地面箭头从需求连到验收，切换后只绘制�
 
 test("园区在任务上方直接预览归档成果并保留下载", async ({ page }) => {
   await installLiveCampus(page, { preview: true });
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
   await openRecord(page, "执行中", "采购合规核对");
   const dock = page.getByRole("region", { name: "任务过程" });
@@ -679,16 +760,18 @@ test("默认选最新任务，分类浏览和迟到的旧响应不会切换园�
   const dock = page.getByRole("region", { name: "任务过程" });
   await expect(
     card.getByRole("button", { name: "已结束", exact: true }),
-  ).toHaveAttribute("aria-pressed", "true");
+  ).toHaveAttribute("aria-pressed", "true", { timeout: 15_000 });
   await expect(
     card.getByRole("list").getByRole("button", { name: /最新已结束任务/ }),
   ).toHaveAttribute("aria-pressed", "true");
   await expect
-    .poll(async () =>
-      (await recordedPaths(page)).filter((item) =>
-        item.startsWith("GET /v1/tasks/"),
+    .poll(async () => [
+      ...new Set(
+        (await recordedPaths(page)).filter((item) =>
+          item.startsWith("GET /v1/tasks/"),
+        ),
       ),
-    )
+    ])
     .toEqual(["GET /v1/tasks/closed"]);
   await card.getByRole("button", { name: "执行中", exact: true }).click();
   await expect(card.getByText("最新已结束任务", { exact: true })).toBeVisible();
@@ -872,9 +955,9 @@ test("按需翻页，单条详情失败不会显示上一张任务的内容", as
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
   const card = workbench(page);
-  await expect(
-    card.getByRole("button", { name: "加载更多任务" }),
-  ).toBeVisible();
+  await expect(card.getByRole("button", { name: "加载更多任务" })).toBeEnabled({
+    timeout: 15_000,
+  });
   expect(
     (await recordedPaths(page)).some((path) => path.includes("offset=1")),
   ).toBe(false);

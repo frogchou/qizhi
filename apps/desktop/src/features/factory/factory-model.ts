@@ -431,7 +431,7 @@ export type TaskInteraction = {
 export type TaskTab = "plan" | "quality" | "delivery" | "monitor";
 export type TaskLink = { id: string; title: string; tab: TaskTab };
 export type FactoryNavigationTarget =
-  { kind: "task"; link: TaskLink } | { kind: "new"; scope: TaskScope };
+  { kind: "task"; link: TaskLink } | { kind: "new"; scope?: TaskScope };
 export type OpenTask = (id: string, title: string, tab?: TaskTab) => void;
 export type OpenAgent = (agentId: string, version: string) => void;
 

@@ -48,13 +48,19 @@ const demos: Task[] = campusDemoTasks.map(({ task }) => ({
   planVersion: null,
 }));
 
-export default function MacFactoryCampus() {
+type CampusActions = {
+  onOpenWorkbench: () => void;
+  onCreateTask: () => void;
+};
+
+export default function MacFactoryCampus(actions: CampusActions) {
   const connection = useFactoryMode();
   return (
     <CampusView
       key={connection.revision}
       mode={connection.mode}
       connectionError={connection.error}
+      {...actions}
     />
   );
 }
@@ -62,7 +68,9 @@ export default function MacFactoryCampus() {
 function CampusView({
   mode,
   connectionError,
-}: {
+  onOpenWorkbench,
+  onCreateTask,
+}: CampusActions & {
   mode: ReturnType<typeof useFactoryMode>["mode"];
   connectionError?: string;
 }) {
@@ -388,6 +396,16 @@ function CampusView({
                   ? "连接设置不可用"
                   : "读取连接设置"}
           </span>
+          <button type="button" onClick={onOpenWorkbench}>
+            工厂工作台
+          </button>
+          <button
+            type="button"
+            onClick={onCreateTask}
+            disabled={!live && !demo}
+          >
+            新建工单
+          </button>
           <button
             type="button"
             className="mac-campus-showcase-toggle"
