@@ -1,4 +1,8 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect as playwrightExpect, test, type Page } from "@playwright/test";
+
+// Hosted macOS runners render the 3D scene in a headless browser.
+const expect = playwrightExpect.configure({ timeout: 15_000 });
+test.describe.configure({ timeout: 60_000 });
 
 test.skip(
   process.platform === "win32" || process.env.TAURI_ENV_PLATFORM === "windows",
@@ -57,7 +61,7 @@ async function openRecord(page: Page, group: string, goal: string) {
 test("macOS 离线 3D 园区可剖切六栋厂房、切换示例工单和查看成果", async ({
   page,
 }, info) => {
-  test.slow(); // Three.js first renders and screenshots can be CPU-bound on hosted Macs.
+  test.setTimeout(90_000);
   await installDesktop(page, "macos");
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1024, height: 656 });
@@ -140,7 +144,7 @@ test("macOS 离线 3D 园区可剖切六栋厂房、切换示例工单和查看�
 test("滚轮缩放、拖拽旋转，进楼淡出后可返回原来的镜头", async ({
   page,
 }, info) => {
-  test.slow(); // Three.js first renders and screenshots can be CPU-bound on hosted Macs.
+  test.setTimeout(90_000);
   await installDesktop(page, "macos");
   await page.setViewportSize({ width: 1024, height: 656 });
   await page.goto("/");
@@ -216,7 +220,10 @@ test("滚轮缩放、拖拽旋转，进楼淡出后可返回原来的镜头", as
   await expect(dispatch).not.toHaveAttribute("style", before!);
   await canvas.screenshot({ path: info.outputPath("rotated-cutaway.png") });
 
-  await canvas.click({ position: { x: 110, y: 110 } });
+  await page
+    .getByRole("region", { name: "智能体中台", exact: true })
+    .getByRole("button", { name: "返回任务" })
+    .click();
   await expect.poll(completedTransitions).toBe(2);
   await expect(view).toHaveAttribute("data-transition", "idle");
   await expect(intake).toBeVisible();
@@ -760,7 +767,7 @@ test("默认选最新任务，分类浏览和迟到的旧响应不会切换园�
   const dock = page.getByRole("region", { name: "任务过程" });
   await expect(
     card.getByRole("button", { name: "已结束", exact: true }),
-  ).toHaveAttribute("aria-pressed", "true", { timeout: 15_000 });
+  ).toHaveAttribute("aria-pressed", "true");
   await expect(
     card.getByRole("list").getByRole("button", { name: /最新已结束任务/ }),
   ).toHaveAttribute("aria-pressed", "true");
@@ -864,7 +871,7 @@ test("从建筑返回时保留原任务和它的过程", async ({ page }) => {
   await page
     .getByRole("region", { name: "智能体中台" })
     .getByRole("button", { name: "返回任务" })
-    .click({ timeout: 2500 });
+    .click();
   await expect(task.getByRole("heading", { name: "任务过程" })).toBeFocused();
   await expect(decision).toBeVisible();
   await expect(
@@ -955,9 +962,9 @@ test("按需翻页，单条详情失败不会显示上一张任务的内容", as
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
   const card = workbench(page);
-  await expect(card.getByRole("button", { name: "加载更多任务" })).toBeEnabled({
-    timeout: 15_000,
-  });
+  await expect(
+    card.getByRole("button", { name: "加载更多任务" }),
+  ).toBeEnabled();
   expect(
     (await recordedPaths(page)).some((path) => path.includes("offset=1")),
   ).toBe(false);
