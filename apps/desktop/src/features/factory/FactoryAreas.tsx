@@ -20,6 +20,7 @@ import {
   when,
   type Activity,
   type Agent,
+  type InternalAssembly,
   type AssetPage,
   type Delivery,
   type OpenAgent,
@@ -305,7 +306,7 @@ export function AgentDetail({
   onChange: () => void;
   stale: boolean;
   onBased?: (agent: Agent) => Promise<void>;
-  onTest?: (record: NonNullable<Agent["assembly"]>) => void;
+  onTest?: (record: InternalAssembly) => void;
 }) {
   const read = useFactoryRead<Page<Agent>>(
     readPath("agents", { agentId: id, version, limit: 1 }),
@@ -413,11 +414,55 @@ export function AgentDetail({
               当前程序包与发布时的内容不一致。请恢复已登记的程序包，或从完整的原版本发布新版。
             </p>
           )}
-          {agent.assembly && (
-            <AssemblyReview record={agent.assembly} onTask={onTask} />
+          {assembly?.submission && (
+            <section className="assembly-section" aria-label="装配提审记录">
+              <h3>装配提审记录</h3>
+              <Facts
+                rows={[
+                  [
+                    "提审方式",
+                    assembly.submission.mode === "manual_review"
+                      ? "人工提审"
+                      : "已认可试跑回执",
+                  ],
+                  ["程序包摘要", <code>{assembly.packageDigest}</code>],
+                  ["试跑编号", assembly.submission.trialId],
+                  [
+                    "提审时的试跑状态",
+                    assembly.submission.mode === "manual_review" &&
+                    assembly.submission.testState
+                      ? stateName(assembly.submission.testState)
+                      : null,
+                  ],
+                  [
+                    "提审时的业务验收",
+                    assembly.submission.mode === "manual_review" &&
+                    assembly.submission.businessReview
+                      ? stateName(assembly.submission.businessReview)
+                      : null,
+                  ],
+                  [
+                    "试跑工单",
+                    assembly.submission.mode === "verified_trial"
+                      ? assembly.submission.taskId
+                      : null,
+                  ],
+                  [
+                    "认可时间",
+                    assembly.submission.mode === "verified_trial" &&
+                    assembly.submission.acceptedAt
+                      ? when(assembly.submission.acceptedAt)
+                      : null,
+                  ],
+                ]}
+              />
+            </section>
+          )}
+          {assembly && !assembly.submission && (
+            <AssemblyReview record={assembly} onTask={onTask} />
           )}
           <div className="fc-actions">
-            {assembly && onTest && (
+            {assembly && !assembly.submission && onTest && (
               <button
                 type="button"
                 className="ui-action ui-small"

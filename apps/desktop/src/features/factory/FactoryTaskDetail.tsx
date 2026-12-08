@@ -2,6 +2,7 @@ import { useFeedback } from "../../components/FeedbackNotice";
 import { useState } from "react";
 import { factoryApi } from "./factory-client";
 import { FactoryDelivery } from "./FactoryDelivery";
+import { WorkOrderNotes } from "./WorkOrderNotes";
 import { FactoryInteraction } from "./FactoryInteraction";
 import { ReceiptDetails } from "./AssemblyReceipts";
 import { RevisionForm, type RevisionDecision } from "./FactoryRevisionForm";
@@ -401,6 +402,7 @@ function Timeline({ detail }: { detail: TaskDetail }) {
   );
   return (
     <>
+      <WorkOrderNotes notes={detail.notes} />
       <h3>
         实例与心跳
         <ContextHelp id="execution-instance" />
@@ -638,11 +640,59 @@ function StopTask({
     </>
   );
 }
+function RetryTrialRevision({
+  taskId,
+  revisionId,
+  stale,
+  refresh,
+}: {
+  taskId: string;
+  revisionId: string;
+  stale: boolean;
+  refresh: () => void;
+}) {
+  const action = useAction(refresh);
+  const [requestKey] = useState(() => crypto.randomUUID());
+  const [submitted, setSubmitted] = useState(false);
+  async function retry() {
+    const receipt = await factoryApi.post<{
+      taskId: string;
+      revisionId: string;
+      state: string;
+    }>(
+      `/v1/tasks/${encodeURIComponent(taskId)}/review`,
+      { decision: "retry_trial_revision", revisionId },
+      { idempotencyKey: requestKey },
+    );
+    if (
+      receipt.taskId !== taskId ||
+      receipt.revisionId !== revisionId ||
+      receipt.state !== "planning"
+    )
+      throw new Error("中台没有返回本轮试跑的回执，请刷新工单核对。");
+    setSubmitted(true);
+    return "已按本轮修改意见继续试跑。";
+  }
+  return (
+    <section className="live-confirm">
+      <p>本轮修订已保存。继续后，中台会用原候选处理已提交的意见和附件。</p>
+      <button
+        type="button"
+        className="ui-action ui-primary ui-small"
+        disabled={stale || action.busy || submitted}
+        onClick={() => void action.run(retry)}
+      >
+        继续本轮试跑
+      </button>
+    </section>
+  );
+}
 export function FactoryTaskDetail({
   detail,
   tab,
   onTab,
   onAgent,
+  onTransaction,
   onChange,
   refreshTask,
   stale,
@@ -652,10 +702,21 @@ export function FactoryTaskDetail({
   onTab: (tab: TaskTab) => void;
   refreshTask: () => void;
   onAgent: OpenAgent;
+  onTransaction?: (id: string) => void;
   onChange: () => void;
   stale: boolean;
 }) {
   const task = detail.task;
+  const isTrial =
+    detail.isAssemblyTrial ??
+    detail.nodes.some((node) => node.agent_id === "mg-assembly-trial");
+  const kind =
+    detail.workOrderKind ??
+    (task.transaction_id
+      ? "transaction"
+      : isTrial
+        ? "assembly_trial"
+        : "standalone");
   return (
     <>
       <span className="live-task-status">
@@ -665,6 +726,32 @@ export function FactoryTaskDetail({
       <Facts
         rows={[
           ["工单号", task.id],
+          [
+            "工单类型",
+            {
+              assembly_trial: "独立装配试跑",
+              transaction: isTrial ? "测试事务内装配试跑" : "事务工单",
+              standalone: "独立工单",
+            }[kind],
+          ],
+          [
+            "所属事务",
+            task.transaction_id ? (
+              onTransaction && !isTrial ? (
+                <button
+                  type="button"
+                  className="ui-action ui-quiet ui-small"
+                  onClick={() => onTransaction(task.transaction_id!)}
+                >
+                  {task.transaction_id}
+                </button>
+              ) : (
+                task.transaction_id
+              )
+            ) : (
+              "未绑定事务"
+            ),
+          ],
           ["需求来源", stateName(task.source_system ?? "unknown")],
           ["提交时间", when(task.created_at)],
           ["更新时间", when(task.updated_at)],
@@ -678,6 +765,15 @@ export function FactoryTaskDetail({
         ]}
       />
       <StopTask key={task.id} task={task} stale={stale} refresh={refreshTask} />
+      {task.state === "planning_failed" && detail.retryableTrialRevisionId && (
+        <RetryTrialRevision
+          key={detail.retryableTrialRevisionId + task.updated_at}
+          taskId={task.id}
+          revisionId={detail.retryableTrialRevisionId}
+          stale={stale}
+          refresh={refreshTask}
+        />
+      )}
       {detail.interactions
         ?.filter((i) => i.state === "pending")
         .map((q) => (

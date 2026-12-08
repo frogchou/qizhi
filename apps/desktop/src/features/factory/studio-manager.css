@@ -1,0 +1,314 @@
+.studio-manager-list {
+  min-width: 0;
+  color: var(--q-ink);
+}
+.manager-toolbar,
+.manager-toolbar-actions,
+.manager-heading,
+.manager-pages,
+.manager-footer,
+.manager-form footer,
+.manager-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.manager-toolbar {
+  margin: 0 0 18px;
+  flex-wrap: wrap;
+}
+.manager-toolbar-actions {
+  margin-left: auto;
+}
+.manager-search {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 12px;
+  border: 1px solid var(--q-border);
+  border-radius: 8px;
+  background: #fff;
+  height: 37px;
+  box-sizing: border-box;
+  color: var(--q-muted);
+  width: min(290px, 100%);
+}
+.manager-search:focus-within {
+  outline: 2px solid var(--q-ring);
+  outline-offset: 1px;
+}
+.manager-search input {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--q-ink);
+  font: inherit;
+  font-size: 13px;
+}
+.manager-toolbar select.manager-filter {
+  width: auto;
+  min-width: 124px;
+  min-height: 37px;
+  font-size: 13px;
+}
+.manager-paper {
+  background: var(--q-surface);
+  border: 1px solid var(--q-border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.manager-heading {
+  padding: 17px 20px;
+  border-bottom: 1px solid var(--q-border);
+  gap: 12px;
+}
+.assembly-studio .manager-heading h2 {
+  font-size: 17px;
+  font-weight: 650;
+  margin: 0;
+}
+.manager-heading span,
+.manager-pages span,
+.manager-released-version,
+.manager-muted,
+.manager-desc,
+.manager-empty p {
+  color: var(--q-muted);
+  font-size: 13px;
+}
+.manager-grid-scroll {
+  overflow-x: auto;
+}
+.manager-grid {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  min-width: 575px;
+  text-align: left;
+}
+.manager-grid th,
+.manager-grid td {
+  padding: 13px 13px;
+  vertical-align: middle;
+}
+.manager-grid th:first-child,
+.manager-grid td:first-child {
+  padding-left: 20px;
+}
+.manager-grid th:last-child,
+.manager-grid td:last-child {
+  padding-right: 20px;
+}
+.manager-grid th {
+  background: #f5f8f5;
+  color: var(--q-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.manager-grid th:nth-child(2) {
+  width: 13%;
+}
+.manager-grid th:nth-child(3) {
+  width: 16%;
+}
+.manager-grid th:last-child {
+  width: 170px;
+}
+.manager-grid td {
+  border-top: 1px solid #e5ebe6;
+}
+.manager-grid tr:hover td {
+  background: #f8fbf8;
+}
+.studio-manager-list button.manager-name,
+.studio-manager-list button.manager-link {
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  padding: 3px 1px;
+  font: inherit;
+  color: var(--q-accent);
+  text-align: left;
+}
+.studio-manager-list button.manager-name {
+  display: block;
+  max-width: 100%;
+  font-weight: 650;
+  color: var(--q-ink);
+  overflow-wrap: anywhere;
+}
+.studio-manager-list button.manager-link {
+  font-size: 13px;
+  font-weight: 600;
+}
+.studio-manager-list button.manager-name:hover,
+.studio-manager-list button.manager-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.manager-desc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  margin-top: 2px;
+}
+.manager-row-actions {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.studio-manager-list .manager-row-actions .manager-delete {
+  color: #84564c;
+}
+.manager-version,
+.manager-versions code {
+  font-variant-numeric: tabular-nums;
+}
+.manager-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--q-muted);
+  font-size: 13px;
+}
+.manager-status:before {
+  content: "";
+  background: #ba9456;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.manager-status[data-ready="true"]:before {
+  background: var(--q-accent);
+}
+.manager-released-version {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+}
+.manager-empty {
+  padding: clamp(26px, 5vw, 68px) 24px;
+  text-align: center;
+}
+.manager-empty-icon {
+  margin: 0 auto 12px;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  color: var(--q-accent);
+  background: var(--q-soft);
+}
+.manager-empty h3 {
+  font-size: 16px;
+  margin: 4px 0;
+}
+.manager-empty p {
+  margin: 4px auto;
+}
+.manager-pages {
+  padding: 12px 20px;
+  justify-content: flex-end;
+  border-top: 1px solid var(--q-border);
+}
+.manager-form {
+  display: grid;
+  gap: 16px;
+}
+.manager-form label {
+  display: block;
+  font-weight: 600;
+  font-size: 13px;
+}
+.manager-form label small {
+  color: var(--q-muted);
+  font-weight: 400;
+}
+.manager-form .ui-field {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+}
+.manager-form textarea {
+  resize: vertical;
+}
+.manager-form details summary {
+  cursor: pointer;
+  color: var(--q-muted);
+  font-size: 13px;
+}
+.manager-identity {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 10px;
+  padding-top: 10px;
+}
+.manager-footer,
+.manager-form footer {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.manager-confirm-delete.ui-action {
+  background: #923b35;
+  color: white;
+  border-color: #923b35;
+}
+.manager-error {
+  color: #8a312d;
+  overflow-wrap: anywhere;
+}
+.manager-notice {
+  color: var(--q-accent);
+}
+.manager-detail {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 18px;
+}
+.manager-detail dt {
+  color: var(--q-muted);
+}
+.manager-detail dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.manager-versions {
+  list-style: none;
+  padding: 0;
+  max-height: 30vh;
+  overflow: auto;
+}
+.manager-versions li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--q-border);
+}
+.manager-versions code {
+  margin-left: auto;
+  color: var(--q-muted);
+}
+.manager-heading-versions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+@media (max-width: 850px) {
+  .manager-toolbar {
+    gap: 8px;
+  }
+  .manager-search {
+    flex: 1 1 180px;
+  }
+  .manager-grid th:last-child {
+    width: 150px;
+  }
+}

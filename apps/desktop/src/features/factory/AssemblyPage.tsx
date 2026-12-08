@@ -1,6 +1,8 @@
 import { FeedbackNotice } from "../../components/FeedbackNotice";
 import { ControlIcon } from "../../components/ControlIcon";
 import { AssemblyWorkspace } from "./AssemblyWorkspace";
+import { StudioWorkspace } from "./StudioWorkspace";
+import { useStudioConnection, type StudioTarget } from "./studio-client";
 import { useFactoryMode } from "./factory-client";
 import { useFactoryFeed } from "./factory-feed";
 import type { OpenTask } from "./factory-model";
@@ -15,8 +17,65 @@ type PageProps = {
 
 export function AssemblyPage({
   entry,
+  studioTarget,
+  onStudioSettings,
   ...props
-}: PageProps & { entry?: { endpoint: string; target: UpgradeEntry } }) {
+}: PageProps & {
+  studioTarget?: StudioTarget;
+  onStudioSettings: () => void;
+  entry?: { endpoint: string; target: UpgradeEntry };
+}) {
+  const studio = useStudioConnection();
+  if (studio.error || !studio.settings) {
+    return props.active ? (
+      <section className="fc assembly-studio">
+        <div className="studio-shell">
+          {studio.error ? (
+            <>
+              <p role="alert">{studio.error}</p>
+              <button className="ui-action" onClick={onStudioSettings}>
+                打开连接设置
+              </button>
+            </>
+          ) : (
+            <p>正在读取装配平台设置…</p>
+          )}
+        </div>
+      </section>
+    ) : null;
+  }
+  if (studio.settings.mode === "live") {
+    return (
+      <StudioWorkspace
+        key={studio.revision + ":" + (studioTarget?.visit ?? "")}
+        initialTarget={
+          studioTarget?.endpoint === studio.settings.endpoint
+            ? studioTarget
+            : undefined
+        }
+        active={props.active}
+        endpoint={studio.settings.endpoint}
+        onSettings={onStudioSettings}
+      />
+    );
+  }
+  return (
+    <FactoryAssembly
+      entry={entry}
+      {...props}
+      onStudioSettings={onStudioSettings}
+    />
+  );
+}
+
+function FactoryAssembly({
+  entry,
+  onStudioSettings,
+  ...props
+}: PageProps & {
+  onStudioSettings: () => void;
+  entry?: { endpoint: string; target: UpgradeEntry };
+}) {
   const connection = useFactoryMode();
   if (connection.mode === "live")
     return (
@@ -44,6 +103,13 @@ export function AssemblyPage({
           {!loading && (
             <>
               <p>在连接设置中启用实时模式，即可创建、测试和管理智能体。</p>
+              <button
+                type="button"
+                className="ui-action"
+                onClick={onStudioSettings}
+              >
+                配置独立装配平台
+              </button>
               <button
                 type="button"
                 className="ui-action ui-primary"

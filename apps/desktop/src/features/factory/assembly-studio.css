@@ -156,6 +156,13 @@
   font-size: 13px;
   color: var(--muted);
 }
+.studio-pending-requirement {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+.studio-pending-requirement p {
+  margin: 4px 0 0;
+}
 .studio-manager-actions {
   float: right;
   margin: 0 0 8px 12px;
@@ -400,19 +407,6 @@
   margin-inline-start: auto;
 }
 
-.studio-criteria .live-subtle,
-.studio-criteria-saved p {
-  margin: 4px 0;
-}
-
-.studio-criteria-saved {
-  margin-block: 8px;
-  padding: 8px 12px;
-  border-inline-start: 3px solid #a87633;
-  background: #fbf6eb;
-}
-
-.studio-criteria-saved ol,
 .studio-candidate-criteria ol,
 .studio-fixed-cases ul {
   margin: 6px 0;

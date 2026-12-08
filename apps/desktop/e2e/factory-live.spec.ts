@@ -3,10 +3,13 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { installAssemblyFixture } from "./factory-assembly.fixture";
+import { installIndependentStudio } from "./studio-assistant.fixture";
 import { installOptimizationFixture } from "./factory-optimization.fixture";
+import type { Agent } from "../src/features/factory/factory-model";
 
 // This fixture is confined to Playwright. Every observation and write uses the same desktop command surface as a packaged client.
 type Call = {
+  input?: { operation?: string };
   method?: string;
   idempotencyKey?: string;
   itemId?: string;
@@ -19,6 +22,7 @@ type Call = {
 };
 type Fixture = {
   calls: Call[];
+  studioConnected?: boolean;
   events: {
     id: number;
     taskId: string;
@@ -36,6 +40,7 @@ type Fixture = {
   idleVersion?: boolean;
   catalogCount?: number;
   readyCandidate?: boolean;
+  pendingRequirement?: boolean;
   png?: { encoded: string; size: number; sha256: string };
   failNextAmend?: boolean;
   deleted?: boolean;
@@ -48,12 +53,7 @@ type Fixture = {
     version: string;
     displayName: string;
     status: string;
-    assembly?: {
-      draftId: string;
-      candidateId: string;
-      runId: string;
-      packageDigest: string;
-    };
+    assembly?: Agent["assembly"];
   };
 };
 declare global {
@@ -115,6 +115,16 @@ async function install(page: Page) {
       occurredAt: now(),
     };
     let reviewed = false;
+    let transaction:
+      | {
+          id: string;
+          name: string;
+          description: string;
+          status: string;
+          createdAt: string;
+          updatedAt: string;
+        }
+      | undefined;
     const task = (id: string) => ({
       id,
       taskId: id,
@@ -139,6 +149,13 @@ async function install(page: Page) {
       createdAt: now(),
       updatedAt: now(),
     });
+    const receiptNote = {
+      id: "trace-note",
+      nodeKey: "verify",
+      revision: 0,
+      text: "已核对到货批次，缺少第二批收据。",
+      createdAt: now(),
+    };
     const demoAgent = {
       agentId: "audit-assistant",
       version: "1.0.0",
@@ -231,6 +248,26 @@ async function install(page: Page) {
         state.calls.push({ method: command, itemId: args.itemId });
         return receipt("basket-upload", "实施目标片段.md");
       }
+      if (command === "assembly_get_settings")
+        return state.studioConnected
+          ? {
+              mode: "live",
+              endpoint: "https://studio.example.test",
+              hasToken: true,
+            }
+          : { mode: "demo", endpoint: "", hasToken: false };
+      if (command === "assembly_request" && args.input?.operation === "list") {
+        state.calls.push({ method: command, input: args.input });
+        return {
+          items: [
+            {
+              agentId: "studio-agent",
+              displayName: "独立装配项目",
+              versions: [],
+            },
+          ],
+        };
+      }
       if (command === "factory_get_settings")
         return {
           mode: "live",
@@ -295,6 +332,38 @@ async function install(page: Page) {
       if (state.disconnect) throw new Error("中台暂时不可用");
       const url = new URL(args.path!, "http://factory.test"),
         path = url.pathname;
+      if (path === "/v1/transactions" && args.method === "POST") {
+        transaction = {
+          id: "portal",
+          name: "客户门户",
+          description: String(args.body?.description),
+          status: "active",
+          createdAt: now(),
+          updatedAt: now(),
+        };
+        return { ...transaction, tasks: [], directories: [], memory: [] };
+      }
+      if (path === "/v1/transactions") return transaction ? [transaction] : [];
+      if (path === "/v1/transactions/portal" && transaction)
+        return {
+          ...transaction,
+          directories: [],
+          tasks: [],
+          memory: [
+            {
+              id: "prior-receipt",
+              kind: "task_failed",
+              summary: "核对未完成",
+              taskId: "previous",
+              transactionStatus: "active",
+              createdAt: now(),
+              results: [],
+              notes: [receiptNote],
+            },
+          ],
+        };
+      if (args.method === "POST" && path === "/v1/transactions/portal/tasks")
+        return { taskId: "task-new", state: "received" };
       if (args.method === "POST") {
         if (path.endsWith("/stop")) {
           await new Promise((resolve) => setTimeout(resolve, 120));
@@ -612,9 +681,13 @@ async function install(page: Page) {
         ]);
       if (path.startsWith("/v1/tasks/")) {
         const t = task(path.split("/").pop()!);
+        const inTransaction = transaction && t.id === "task-new";
         return {
+          workOrderKind: inTransaction ? "transaction" : "standalone",
+          notes: inTransaction ? [receiptNote] : [],
           task: {
             ...t,
+            transaction_id: inTransaction ? transaction?.id : null,
             state: t.state,
             acceptance_mode: "human_review",
             source_system: "qizhi_desktop",
@@ -864,6 +937,348 @@ test("运行时原生能力跨页保存，试跑和普通工单预览并下载�
   await checkImage(panel, "task-delivered", "task-png.png");
   expect(errors).toEqual([]);
 });
+test("独立装配连接启用后仍可在智能工厂打开原有事务入口", async ({ page }) => {
+  await page.evaluate(() => {
+    window.factoryLiveFixture.studioConnected = true;
+  });
+  const studio = await openStudio(page);
+  await expect(
+    studio.getByRole("button", { name: "独立装配项目" }),
+  ).toBeVisible();
+  await expect(
+    studio.getByRole("button", { name: "装配连接设置" }),
+  ).toHaveAttribute("title", "https://studio.example.test");
+  await page
+    .getByRole("navigation", { name: "主导航" })
+    .getByRole("button", { name: "智能工厂", exact: true })
+    .click();
+  await page.getByRole("button", { name: "事务", exact: true }).click();
+  await expect(
+    page.locator(".live-inspector").getByRole("button", { name: "新建事务" }),
+  ).toBeVisible();
+  const calls = await page.evaluate(() => window.factoryLiveFixture.calls);
+  expect(calls).toContainEqual({
+    method: "assembly_request",
+    input: { operation: "list" },
+  });
+  expect(calls).toContainEqual(
+    expect.objectContaining({ path: "/v1/transactions" }),
+  );
+});
+
+test("封存文件预览与试跑验收按真实状态衔接", async ({ page }, info) => {
+  const model = await installIndependentStudio(page);
+  const studio = await openStudio(page);
+  await studio.getByRole("tab", { name: "智能体组装" }).click();
+  await studio.getByLabel("装配项目").selectOption("weekly-brief");
+  await studio.getByRole("button", { name: "查看文件结构" }).click();
+  await studio.getByRole("button", { name: "business.ts" }).click();
+  await expect(studio.getByLabel("生成文件预览")).toContainText(
+    "export const total = 2;",
+  );
+  await studio
+    .getByLabel("生成文件", { exact: true })
+    .screenshot({ path: info.outputPath("candidate-files.png") });
+  await studio.getByRole("tab", { name: "智能体测试" }).click();
+  const release = studio.getByRole("button", { name: "提交工厂发布审核" });
+  await expect(release).toBeEnabled();
+  await expect(
+    studio.getByText(/此版本没有关联试跑，可直接提审/),
+  ).toBeVisible();
+  await release.click();
+  await expect(studio.getByText("已提交工厂发布审核。")).toBeVisible();
+  expect(model.calls.filter((c) => c.operation === "release")).toEqual([
+    {
+      operation: "release",
+      id: "weekly-brief",
+      body: { packageDigest: "2".repeat(64), submissionMode: "manual_review" },
+    },
+  ]);
+  await studio
+    .getByRole("region", { name: "工厂发布审核" })
+    .screenshot({ path: info.outputPath("no-trial-submit.png") });
+  await studio.getByLabel("测试需求").fill("统计字数");
+  await studio.getByRole("button", { name: "启动试跑" }).click();
+  const accept = studio.getByRole("button", { name: "认可试跑结果" });
+  await expect(accept).toBeDisabled();
+  await expect(release).toBeEnabled();
+  await release.click();
+  await expect(studio.getByText("已提交工厂发布审核。")).toBeVisible();
+  expect(
+    model.calls.filter((c) => c.operation === "release").at(-1)?.body,
+  ).toEqual({
+    packageDigest: "2".repeat(64),
+    submissionMode: "manual_review",
+    trialId: "qa-trial",
+  });
+  await expect(accept).toBeEnabled({ timeout: 12000 });
+  await studio.getByText("执行记录（1）").click();
+  await expect(studio.getByText(/已向节点分配试跑/)).toBeVisible();
+  await expect(studio.getByText("请人工核对统计结果")).toBeVisible();
+  await expect(studio.getByText("字符数 2")).toBeVisible();
+  await studio
+    .getByLabel("测试过程")
+    .screenshot({ path: info.outputPath("trial-report.png") });
+  await accept.click();
+  await expect(release).toBeEnabled();
+  await release.click();
+  await expect(studio.getByText("已提交工厂发布审核。")).toBeVisible();
+  expect(
+    model.calls.filter((c) => c.operation === "release").at(-1)?.body,
+  ).toEqual({ trialId: "qa-trial" });
+});
+
+test("独立装配助手保存多轮对话，重开后仍须确认草稿才能生成", async ({
+  page,
+}, info) => {
+  const model = await installIndependentStudio(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const studio = await openStudio(page);
+  const open = () =>
+    studio
+      .getByRole("row")
+      .filter({ hasText: "报价核对助手" })
+      .getByRole("button", { name: "继续装配" })
+      .click();
+  await open();
+  const composer = studio.getByRole("textbox", { name: "给装配助手的消息" });
+  const history = studio.getByRole("log", { name: "装配对话" });
+  const send = studio.getByRole("button", { name: "发送消息" });
+  const confirm = studio.getByRole("button", { name: "确认草稿并生成" });
+  const first = "请核对供应商发来的每周报价，标出存在差异的项目。";
+  const second = "先按币种分组，再选最近生效日，列出报价差额。";
+  await composer.fill(first);
+  await send.click();
+  await expect(history.getByText(model.question)).toBeVisible();
+  await expect(confirm).toHaveCount(0);
+  await composer.fill(second);
+  await composer.press("Control+Enter");
+  await expect(history.getByText(model.answer)).toBeVisible();
+  await expect(confirm).toBeEnabled();
+  expect(model.calls.filter((c) => c.operation === "generate")).toHaveLength(0);
+  const messages = model.calls.filter((c) => c.operation === "message");
+  expect(messages.map((c) => c.body?.message)).toEqual([first, second]);
+  expect(messages.map((c) => c.body?.revision)).toEqual([1, 2]);
+  expect(new Set(messages.map((c) => c.body?.requestId)).size).toBe(2);
+
+  await page.reload();
+  await expect(
+    page.getByText("实时连接", { exact: false }).first(),
+  ).toBeVisible();
+  await model.connect();
+  await openStudio(page);
+  await open();
+  await expect(history.locator('[data-role="user"]')).toContainText([
+    first,
+    second,
+  ]);
+  await expect(history.getByText(model.question)).toBeVisible();
+  await expect(history.getByText(model.answer)).toBeVisible();
+  await expect(confirm).toBeEnabled();
+  for (const [width, height] of [
+    [1440, 900],
+    [1280, 820],
+    [1024, 680],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect(composer).toBeInViewport();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width);
+    await page.screenshot({
+      path: info.outputPath("independent-conversation-" + width + ".png"),
+    });
+  }
+  await confirm.click();
+  await studio.getByRole("button", { name: "测试生成版本" }).click();
+  await expect(studio.getByRole("tab", { name: "智能体测试" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(studio.getByLabel("生成记录")).toHaveValue("4".repeat(64));
+  expect(model.calls.filter((c) => c.operation === "generate")).toEqual([
+    expect.objectContaining({
+      id: "quote-desk",
+      body: { revision: 3, requestId: expect.any(String) },
+    }),
+  ]);
+});
+
+test("装配资源目录搜索、跨环境选择和草稿引用在重开后可核对", async ({
+  page,
+}, info) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  const model = await installIndependentStudio(page);
+  await page.setViewportSize({ width: 1280, height: 820 });
+  const studio = await openStudio(page);
+  const open = () =>
+    studio
+      .getByRole("row")
+      .filter({ hasText: "报价核对助手" })
+      .getByRole("button", { name: "继续装配" })
+      .click();
+  const tools = async () => {
+    await studio.getByText("项目资料、资源与版本", { exact: true }).click();
+    await studio
+      .getByRole("button", { name: "资源与权限", exact: true })
+      .click();
+  };
+  await open();
+  await tools();
+  await expect(page).toHaveTitle(/栖知/);
+  const search = studio.getByRole("searchbox", { name: "搜索中台资源" });
+  await search.fill("供应商");
+  await expect(
+    studio.getByRole("checkbox", { name: /报价资料库/ }),
+  ).toBeVisible();
+  await search.fill("rates@3");
+  const rate = studio.getByRole("checkbox", { name: /汇率查询/ });
+  await rate.check();
+  await expect(studio.getByText(/仅正式可用/)).toBeVisible();
+  await page.screenshot({ path: info.outputPath("01-resource-selection.png") });
+  await studio.getByRole("button", { name: "保存资源选择" }).click();
+  await expect(studio.getByText("资源选择已保存。")).toBeVisible();
+  expect(
+    model.calls.filter((c) => c.operation === "update").at(-1)?.body,
+  ).toEqual({ revision: 1, mcpTools: ["rates@3"] });
+  await page.reload();
+  await expect(
+    page.getByText("实时连接", { exact: false }).first(),
+  ).toBeVisible();
+  await model.connect();
+  await openStudio(page);
+  await open();
+  await tools();
+  await search.fill("汇率");
+  await expect(rate).toBeChecked();
+  await studio.getByText("项目资料、资源与版本", { exact: true }).click();
+  const composer = studio.getByRole("textbox", { name: "给装配助手的消息" });
+  await composer.fill("按币种整理报价。");
+  await composer.press("Control+Enter");
+  await expect(
+    studio.getByRole("log", { name: "装配对话" }).getByText(model.question),
+  ).toBeVisible();
+  await composer.fill("保留最近生效日。");
+  await composer.press("Control+Enter");
+  const review = studio.getByRole("region", { name: "草稿资源引用" });
+  await expect(
+    review.getByRole("heading", { name: /Skill.*助手建议/ }),
+  ).toBeVisible();
+  await expect(
+    review.getByRole("heading", { name: /MCP.*手动固定/ }),
+  ).toBeVisible();
+  await expect(review.getByText("rates@3")).toBeVisible();
+  await expect(review.getByText("汇率查询")).toBeVisible();
+  await expect(
+    studio.getByRole("button", { name: "确认草稿并生成" }),
+  ).toBeEnabled();
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await review.scrollIntoViewIfNeeded();
+  expect(await page.locator("vite-error-overlay").count()).toBe(0);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(1024);
+  await page.screenshot({
+    path: info.outputPath("02-draft-binding-review.png"),
+  });
+  expect(errors).toEqual([]);
+});
+
+test("独立智能体管理区分工厂状态，支持搜索新建编辑详情和确认删除", async ({
+  page,
+}, info) => {
+  const model = await installIndependentStudio(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const studio = await openStudio(page);
+  const table = studio.getByRole("table");
+  const row = (name: string) =>
+    table.getByRole("row").filter({ hasText: name });
+  await expect(row("报价核对助手").getByText("未推送")).toBeVisible();
+  await expect(row("周报整理助手").getByText("待审核")).toBeVisible();
+  await expect(row("合同审阅助手").getByText("已上线")).toBeVisible();
+  await page.screenshot({
+    path: info.outputPath("independent-agent-management.png"),
+  });
+  const search = studio.getByRole("searchbox", { name: "搜索智能体" });
+  await search.fill("周报");
+  await expect(table.getByRole("row")).toHaveCount(2);
+  await search.fill("");
+  await studio.getByLabel("筛选推送状态").selectOption("pushed");
+  await expect(table.getByRole("row")).toHaveCount(3);
+  await expect(row("报价核对助手")).toHaveCount(0);
+  await studio.getByLabel("筛选推送状态").selectOption("all");
+  await studio.getByRole("button", { name: "新建智能体" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("智能体名称").fill("到货核对助手");
+  await dialog.getByRole("button", { name: "创建并装配" }).click();
+  await expect(
+    studio.getByRole("textbox", { name: "给装配助手的消息" }),
+  ).toBeVisible();
+  await studio.getByRole("tab", { name: "智能体管理" }).click();
+  await row("到货核对助手").getByRole("button", { name: "编辑" }).click();
+  await dialog.getByLabel("智能体名称").fill("验收核对助手");
+  await dialog.getByRole("button", { name: "保存修改" }).click();
+  await row("验收核对助手")
+    .getByRole("button", { name: "验收核对助手" })
+    .click();
+  await expect(dialog.getByText("尚未生成版本。")).toBeVisible();
+  await dialog.getByRole("button", { name: "继续装配" }).click();
+  await studio.getByRole("tab", { name: "智能体管理" }).click();
+  await row("验收核对助手").getByRole("button", { name: "删除" }).click();
+  await dialog.getByRole("button", { name: "取消" }).click();
+  expect(model.calls.filter((c) => c.operation === "archive")).toHaveLength(0);
+  await row("验收核对助手").getByRole("button", { name: "删除" }).click();
+  await dialog.getByRole("button", { name: "确认删除" }).click();
+  await expect(row("验收核对助手")).toHaveCount(0);
+  expect(model.calls.filter((c) => c.operation === "archive")).toHaveLength(1);
+});
+
+test("从事务创建项目和工单，跟随工单笔记并查看已归档的事务记忆", async ({
+  page,
+}, info) => {
+  const panel = page.locator(".live-inspector");
+  await page.getByRole("button", { name: "事务", exact: true }).click();
+  await panel.getByRole("button", { name: "新建事务" }).click();
+  await page.getByLabel("主要工作内容").fill("跨阶段开发客户门户");
+  await page.getByRole("button", { name: "创建事务" }).click();
+  await expect(panel.getByRole("heading", { name: "客户门户" })).toBeVisible();
+  await panel.getByRole("button", { name: "在事务中提工单" }).click();
+  await page.getByLabel("需求内容").fill("核对收货报告");
+  await page.getByRole("button", { name: "提交并跟随" }).click();
+  await expect(
+    panel.getByRole("heading", { name: "核对收货报告" }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      window.factoryLiveFixture.calls
+        .filter((c) => c.method === "POST")
+        .map((c) => c.path),
+    ),
+  ).toEqual(["/v1/transactions", "/v1/transactions/portal/tasks"]);
+  await expect(panel.getByText("事务工单", { exact: true })).toBeVisible();
+  await panel.getByRole("button", { name: "执行记录" }).click();
+  await panel.getByText("工单笔记（1）").click();
+  await expect(
+    panel.getByText("已核对到货批次，缺少第二批收据。"),
+  ).toBeVisible();
+  await panel.getByRole("button", { name: /返回上一级/ }).click();
+  await expect(panel.getByRole("heading", { name: "客户门户" })).toBeVisible();
+  await panel.getByRole("button", { name: "记忆与成果" }).click();
+  await panel.getByText("工单笔记（1）").click();
+  await expect(panel.getByText("工单失败", { exact: true })).toBeVisible();
+  await expect(
+    panel.getByText("已核对到货批次，缺少第二批收据。"),
+  ).toBeVisible();
+  await expect(panel.getByText(/节点 verify · 初次执行/)).toBeVisible();
+  await panel
+    .getByText("已核对到货批次，缺少第二批收据。")
+    .scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("transaction-notes.png") });
+});
 test("八栋楼读取真实接口，抽屉覆盖河谷并保留导航", async ({ page }) => {
   const map = page.locator(".fc-plate"),
     before = await map.boundingBox(),
@@ -1069,6 +1484,47 @@ test("导入 Skill 文件夹可核对相对路径，复制新版本保留附件�
     ],
   });
 });
+test("原草稿显示已保存的名称职责，待确认期间可继续对话", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.evaluate(() => {
+    window.factoryLiveFixture.pendingRequirement = true;
+  });
+  const studio = await openStudio(page);
+  await studio.getByLabel("智能体与版本").selectOption("quote-draft");
+  await expect(studio.getByLabel("智能体名称")).toHaveValue("报价复核助手");
+  await expect(
+    studio.getByLabel("智能体与版本").locator("option:checked"),
+  ).toContainText("报价复核助手");
+  await expect(studio.getByLabel("智能体职责")).toHaveValue(
+    "按币种和生效日核对",
+  );
+  await expect(
+    studio.getByRole("status").filter({ hasText: "归档报价单仅供读取" }),
+  ).toBeVisible();
+  await expect(
+    studio.getByRole("status").filter({ hasText: "原地修改已归档的报价单" }),
+  ).toBeVisible();
+  await expect(
+    studio.getByRole("button", { name: "生成智能体", exact: true }),
+  ).toBeDisabled();
+  await studio.getByText("生成与助手记录", { exact: false }).first().click();
+  await expect(
+    studio.getByText("已保存部分草稿", { exact: true }),
+  ).toBeVisible();
+  await studio
+    .getByLabel("给装配助手的消息")
+    .fill("请将改动保存为新的工作文件");
+  await expect(studio.getByRole("button", { name: "一键装配" })).toBeEnabled();
+  await page.evaluate(() => {
+    window.factoryLiveFixture.pendingRequirement = false;
+  });
+  await expect(
+    studio.getByRole("button", { name: "生成智能体", exact: true }),
+  ).toBeEnabled({ timeout: 10_000 });
+  await expect(studio.getByText("草稿已保存，有一项要求待确认")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
 test("装配编辑保留手工输入，明确选用建议与多个真实知识库", async ({
   page,
 }, testInfo) => {
@@ -1196,7 +1652,7 @@ test("装配编辑保留手工输入，明确选用建议与多个真实知识�
   );
   expect(errors).toEqual([]);
 });
-test("从助手编辑验收条件，测试仍能查到生成时的原条件", async ({
+test("装配助手无需配置验收条件，测试显示本版期望和历史用例", async ({
   page,
 }, info) => {
   const errors: string[] = [];
@@ -1207,26 +1663,15 @@ test("从助手编辑验收条件，测试仍能查到生成时的原条件", as
   const studio = await openStudio(page);
   await studio.getByLabel("智能体与版本").selectOption("quote-draft");
   const assistant = studio.getByRole("region", { name: /装配助手/ });
-  const go = assistant.getByRole("button", { name: "验收条件" });
-  const field = studio.getByRole("textbox", { name: "验收条件（每行一项）" });
-  for (const width of [1280, 412]) {
-    await page.setViewportSize({ width, height: 820 });
-    await go.click();
-    await expect(field).toBeFocused();
-    await expect(field).toBeInViewport();
-    await expect(field).toHaveValue("列出差异");
-  }
-  await field.fill("列出差异\n标注每项差异的来源");
-  const editor = studio.getByRole("region", { name: "草稿验收条件" });
-  await expect(editor.getByRole("list")).toHaveText("列出差异");
-  await page.setViewportSize({ width: 1280, height: 820 });
-  await go.click();
-  await page.screenshot({ path: info.outputPath("draft-acceptance.png") });
-  await studio.getByRole("button", { name: "保存修改" }).click();
-  await expect(editor.getByText("已保存 2 项")).toBeVisible();
+  await expect(
+    assistant.getByRole("textbox", { name: "给装配助手的消息" }),
+  ).toBeVisible();
+  await expect(
+    studio.getByRole("region", { name: "草稿验收条件" }),
+  ).toHaveCount(0);
   await studio.getByRole("tab", { name: "智能体测试" }).click();
   const basis = studio.locator("details").filter({
-    has: page.locator("summary", { hasText: "本次生成的验收依据" }),
+    has: page.locator("summary", { hasText: "此版本的用户期望与固定用例" }),
   });
   await basis.locator("summary").first().click();
   await expect(basis.getByText("列出差异", { exact: true })).toBeVisible();
@@ -1242,9 +1687,7 @@ test("从助手编辑验收条件，测试仍能查到生成时的原条件", as
   await expect(
     basis.getByText("这份生成记录没有可展示的固定用例。", { exact: false }),
   ).toBeVisible();
-  await basis.getByRole("button", { name: "修改草稿验收条件" }).click();
-  await expect(field).toBeFocused();
-  await expect(field).toHaveValue("列出差异\n标注每项差异的来源");
+  await expect(studio.getByLabel("验收阶段")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -1410,6 +1853,47 @@ test("从管理页升级独立程序包，回显所选历史版本并提交新�
     ],
   });
 });
+test("同一封存候选在发布前连续提交两张测试事务工单", async ({ page }, info) => {
+  const panel = await openStudio(page);
+  await panel.getByLabel("智能体与版本").selectOption("quote-draft");
+  await panel.getByRole("tab", { name: "智能体测试" }).click();
+  await panel
+    .getByLabel("生成记录", { exact: true })
+    .selectOption("sealed-one");
+  const scope = panel.getByLabel("试跑范围");
+  await expect(scope).toHaveValue("standalone");
+  await scope.selectOption("test_transaction");
+  await panel.getByLabel("样例需求").fill("记录文档编号并交付文本");
+  await panel.getByRole("button", { name: "测试智能体" }).click();
+  await expect(
+    panel.getByRole("button", { name: "打开测试工单 transaction-order-1" }),
+  ).toBeVisible();
+  await scope.selectOption("standalone");
+  await panel.getByRole("button", { name: "在此测试事务中再提一单" }).click();
+  await expect(scope).toHaveValue("test_transaction");
+  await expect(panel.getByLabel("样例需求")).toBeFocused();
+  await panel.getByLabel("样例需求").fill("引用第一单的编号整理摘要");
+  await panel.getByRole("button", { name: "测试智能体" }).click();
+  await expect(
+    panel.getByRole("button", { name: "打开测试工单 transaction-order-2" }),
+  ).toBeVisible();
+  const region = panel.getByRole("region", {
+    name: "本次样例工单（真实运行）",
+  });
+  await expect(region.getByText("test-tx-sealed-one")).toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      window.factoryLiveFixture.calls
+        .filter((c) => c.path?.endsWith("/runs") && c.method === "POST")
+        .map((c) => [c.body?.candidateId, c.body?.trialMode]),
+    ),
+  ).toEqual([
+    ["sealed-one", "test_transaction"],
+    ["sealed-one", "test_transaction"],
+  ]);
+  await page.screenshot({ path: info.outputPath("two-trial-orders.png") });
+});
+
 test("用指定生成版本和附件测试，答复后人工认可并按同一快照发布", async ({
   page,
 }, testInfo) => {
@@ -1444,6 +1928,12 @@ test("用指定生成版本和附件测试，答复后人工认可并按同一�
     });
   await panel.getByRole("button", { name: /打开测试工单/ }).click();
   const inspector = page.locator(".live-inspector");
+  await expect(
+    inspector.getByText("独立装配试跑", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    inspector.getByText("未绑定事务", { exact: true }),
+  ).toBeVisible();
   await inspector.getByLabel("currency").fill("CNY");
   await inspector.getByRole("button", { name: "提交答复并继续" }).click();
   await expect
@@ -1472,6 +1962,7 @@ test("用指定生成版本和附件测试，答复后人工认可并按同一�
   await artifact.scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath("trial-delivery.png") });
   await openStudio(page);
+  await panel.getByText("版本固定用例（离线检查）", { exact: true }).click();
   await expect(panel.getByText("生效日边界", { exact: false })).toBeVisible();
   await panel.getByText("测试工具回执", { exact: true }).click();
   await expect(
@@ -1723,6 +2214,7 @@ test("根据反馈优化失败测试，保护手改配置和样例，按真实�
   await expect(studio.getByLabel("输入 JSON")).toHaveValue(
     '{"currency":"USD"}',
   );
+  await studio.getByText("版本固定用例（离线检查）", { exact: true }).click();
   await expect(
     studio.getByText("汇率缺失时输出错误", { exact: true }),
   ).toBeVisible();
@@ -1984,7 +2476,7 @@ test("版本目录在全库搜索并保留筛选、页码和返回位置", async
   const ready = tabs.getByRole("tab", { name: "已上线" });
   const offline = tabs.getByRole("tab", { name: "已下线" });
   const deleting = tabs.getByRole("tab", { name: "删除中" });
-  const search = manager.getByRole("searchbox", { name: "搜索智能体版本" });
+  const search = manager.getByRole("searchbox", { name: "搜索智能体包版本" });
   const runtime = manager.getByRole("combobox", { name: "运行环境" });
   await expect(manager.getByText("共 322 个版本")).toBeVisible();
   for (const [name, label, tone] of [
@@ -2057,7 +2549,7 @@ test("版本目录在全库搜索并保留筛选、页码和返回位置", async
     .poll(() => studio.evaluate((el) => el.scrollTop))
     .toBeCloseTo(top, 0);
   await search.fill("没有这种能力");
-  await expect(manager.getByText("没有符合条件的智能体版本")).toBeVisible();
+  await expect(manager.getByText("没有符合条件的智能体包版本")).toBeVisible();
   await manager.getByRole("button", { name: "重置筛选" }).click();
   await expect(search).toHaveValue("");
   await expect(search).toBeFocused();
@@ -2067,7 +2559,7 @@ test("版本目录在全库搜索并保留筛选、页码和返回位置", async
   expect(errors).toEqual([]);
 });
 
-test("资源登记与下架使用精确版本，删除一个智能体版本保留另一版", async ({
+test("资源登记与下架使用精确版本，删除一个智能体包版本保留另一版", async ({
   page,
 }) => {
   const panel = await openStudio(page);
@@ -2281,7 +2773,7 @@ test("验收传真实轮次，交付按任务和制品编号下载，新需求�
 });
 test("生产线按实例与版本分类，支持键盘切换、工单追踪与返回原列表", async ({
   page,
-}) => {
+}, info) => {
   await page.evaluate(() => {
     window.factoryLiveFixture.lineCount = 2;
     window.factoryLiveFixture.idleVersion = true;
@@ -2290,6 +2782,18 @@ test("生产线按实例与版本分类，支持键盘切换、工单追踪与�
       displayName: "票据核对",
       version: "2.1.0",
       status: "pending_review",
+      assembly: {
+        draftId: "external-invoice",
+        candidateId: "candidate-invoice",
+        runId: null,
+        packageDigest: "d".repeat(64),
+        submission: {
+          mode: "manual_review",
+          testState: "failed",
+          trialId: "review-fixture",
+          businessReview: "missing",
+        },
+      },
     };
   });
   await page.getByRole("button", { name: /^智能体生产线，/ }).click();
@@ -2342,6 +2846,18 @@ test("生产线按实例与版本分类，支持键盘切换、工单追踪与�
   await expect(pending).toBeFocused();
   await expect(panel.getByText("共 1 个版本")).toBeVisible();
   await panel.getByRole("button", { name: /票据核对/ }).click();
+  const evidence = panel.getByRole("region", { name: "装配提审记录" });
+  await expect(evidence).toContainText("人工提审");
+  await expect(evidence).toContainText("失败");
+  await expect(evidence).toContainText("缺项");
+  await evidence.screenshot({ path: info.outputPath("factory-review.png") });
+  expect(
+    await page.evaluate(() =>
+      window.factoryLiveFixture.calls.filter((c) =>
+        c.path?.endsWith("/approve"),
+      ),
+    ),
+  ).toEqual([]);
   await expect(
     panel.getByRole("heading", { name: "使用此版本的工单" }),
   ).toBeVisible();
@@ -2713,7 +3229,7 @@ test("删除全部版本用智能体标识，可刷新在用冲突，撤销失�
     "aria-selected",
     "true",
   );
-  await expect(panel.getByText("没有符合条件的智能体版本")).toBeVisible();
+  await expect(panel.getByText("没有符合条件的智能体包版本")).toBeVisible();
   await page.keyboard.press("Escape");
   await page.locator('[data-area="delivery"]').click();
   await expect(

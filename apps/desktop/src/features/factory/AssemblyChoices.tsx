@@ -63,6 +63,7 @@ type ChoiceProps = {
   onSelect: (ids: string[]) => void;
   suggested?: string[];
   clearLabel?: string;
+  automatic?: boolean;
   disabled?: boolean;
   disclosureIcon?: ControlIconName;
   children?: ReactNode;
@@ -75,6 +76,7 @@ export function ChoiceGroup({
   onSelect,
   suggested = [],
   clearLabel,
+  automatic,
   disabled = false,
   disclosureIcon,
   children,
@@ -96,7 +98,11 @@ export function ChoiceGroup({
   const selectedIds = new Set(selected);
   const suggestedIds = new Set(suggested);
   const checked = selected.map((id) => catalog.get(id)?.label || id);
-  const summary = checked.length ? checked.join("、") : clearLabel || "未选用";
+  const summary = checked.length
+    ? checked.join("、")
+    : automatic
+      ? "由装配助手选择"
+      : clearLabel || "未选用";
   const suggestedCount = choices.filter(
     (item) => !selectedIds.has(item.id) && suggestedIds.has(item.id),
   ).length;
@@ -128,7 +134,7 @@ export function ChoiceGroup({
           <label className="assembly-choice">
             <input
               type="checkbox"
-              checked={selected.length === 0}
+              checked={!automatic && selected.length === 0}
               onChange={() => onSelect([])}
             />
             <span>{clearLabel}</span>
@@ -232,6 +238,7 @@ export function ResourceChoices({
   selection,
   suggestions,
   onEdit,
+  autoSelect,
   includeSkills = true,
   disabled = false,
   collapsible = false,
@@ -240,6 +247,7 @@ export function ResourceChoices({
   selection: ResourceSelection;
   suggestions?: Partial<ResourceSelection>;
   onEdit: (field: keyof ResourceSelection, selected: string[]) => void;
+  autoSelect?: (keyof ResourceSelection)[];
   includeSkills?: boolean;
   disabled?: boolean;
   collapsible?: boolean;
@@ -302,6 +310,7 @@ export function ResourceChoices({
               onSelect={(ids) => onEdit(g.key, ids)}
               disabled={disabled}
               disclosureIcon={collapsible ? g.icon : undefined}
+              automatic={autoSelect?.includes(g.key)}
               clearLabel={g.key === "datasetIds" ? "不用知识库" : undefined}
             >
               {g.key === "datasetIds" && !connectionIssue && connection}

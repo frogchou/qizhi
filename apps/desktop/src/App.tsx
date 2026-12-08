@@ -9,6 +9,7 @@ import {
 import { FactoryWorkspace } from "./features/factory/FactoryWorkspace";
 import { AssemblyPage } from "./features/factory/AssemblyPage";
 import type { UpgradeEntry } from "./features/factory/assembly-model";
+import type { StudioTarget } from "./features/factory/studio-client";
 import type { FactoryNavigationTarget } from "./features/factory/factory-model";
 import { AppSidebar, type AppRoute } from "./components/AppSidebar";
 import { SettingsPage } from "./features/settings/SettingsPage";
@@ -33,6 +34,7 @@ function App({ commands = unavailableCommands }: { commands?: QizhiCommands }) {
   const [basketOpen, setBasketOpen] = useState(false);
   const [route, setRoute] = useState<AppRoute>("factory");
   const [assemblyMounted, setAssemblyMounted] = useState(false);
+  const [studioTarget, setStudioTarget] = useState<StudioTarget>();
   const [assemblyEntry, setAssemblyEntry] = useState<{
     endpoint: string;
     target: UpgradeEntry;
@@ -41,7 +43,7 @@ function App({ commands = unavailableCommands }: { commands?: QizhiCommands }) {
   const [factoryTarget, setFactoryTarget] = useState<FactoryNavigationTarget>();
   const [settingsMounted, setSettingsMounted] = useState(false);
   const [settingsInitialCategory, setSettingsInitialCategory] = useState<
-    "factory" | undefined
+    "factory" | "studio" | undefined
   >();
   const [knowledgeMounted, setKnowledgeMounted] = useState(false);
   const [codexMounted, setCodexMounted] = useState(false);
@@ -140,10 +142,22 @@ function App({ commands = unavailableCommands }: { commands?: QizhiCommands }) {
                 onOpenKnowledge={() => navigate("knowledge")}
                 onOpenSettings={openConnectionSettings}
                 onOpenDraft={(endpoint, target) => {
+                  setStudioTarget(undefined);
                   setAssemblyEntry((old) => ({
                     endpoint,
                     target,
                     visit: (old?.visit ?? 0) + 1,
+                  }));
+                  navigate("assembly");
+                }}
+                onOpenStudioAgent={(endpoint, agent) => {
+                  setStudioTarget((previous) => ({
+                    endpoint,
+                    agentId: agent.agentId,
+                    displayName: agent.displayName,
+                    description: agent.description,
+                    version: agent.version,
+                    visit: (previous?.visit ?? 0) + 1,
                   }));
                   navigate("assembly");
                 }}
@@ -155,6 +169,12 @@ function App({ commands = unavailableCommands }: { commands?: QizhiCommands }) {
                   key={assemblyEntry?.visit}
                   active={route === "assembly"}
                   entry={assemblyEntry}
+                  studioTarget={studioTarget}
+                  onStudioSettings={() => {
+                    setSettingsMounted(true);
+                    setSettingsInitialCategory("studio");
+                    setRoute("settings");
+                  }}
                   onSettings={openConnectionSettings}
                   onTask={(id, title, tab = "plan") =>
                     openFactory({ kind: "task", link: { id, title, tab } })

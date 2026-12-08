@@ -16,6 +16,11 @@ import {
 } from "./FactoryAreas";
 import { FactoryTaskDetail } from "./FactoryTaskDetail";
 import { RequirementForm } from "./FactoryForms";
+import {
+  TransactionDetail,
+  TransactionList,
+  type TransactionLink,
+} from "./FactoryTransactions";
 import { ProductionLine, type LineView } from "./FactoryLine";
 import type { TaskScope } from "./assembly-model";
 import {
@@ -39,14 +44,19 @@ import "./live-factory.css";
 type Location =
   | { kind: "building"; area: Area; filter?: string }
   | { kind: "queue" }
+  | { kind: "transactions" }
+  | { kind: "transaction"; link: TransactionLink }
   | { kind: "task"; link: TaskLink }
   | { kind: "agent"; id: string; version: string };
-type ModalState = { kind: "new"; scope?: TaskScope } | { kind: "guide" };
+type ModalState =
+  | { kind: "new"; scope?: TaskScope; transaction?: TransactionLink }
+  | { kind: "guide" };
 const nameForArea = (id: Area) => areas.find((a) => a.id === id)!.name;
 function locationKey(view: Location) {
   if (view.kind === "building")
     return view.kind + "-" + view.area + "-" + (view.filter ?? "");
-  if (view.kind === "task") return view.kind + "-" + view.link.id;
+  if (view.kind === "task" || view.kind === "transaction")
+    return view.kind + "-" + view.link.id;
   if (view.kind === "agent")
     return view.kind + "-" + view.id + "-" + view.version;
   return view.kind;
@@ -175,6 +185,23 @@ export function LiveFactoryPage({
   function contents() {
     if (!view) return null;
     if (view.kind === "queue") return <TaskList {...areaProps} />;
+    if (view.kind === "transactions")
+      return (
+        <TransactionList
+          revision={feed.revision}
+          stale={readBlocked}
+          onSelect={(link) => push({ kind: "transaction", link })}
+        />
+      );
+    if (view.kind === "transaction")
+      return (
+        <TransactionDetail
+          id={view.link.id}
+          {...areaProps}
+          stale={readBlocked}
+          onNewTask={(transaction) => setModal({ kind: "new", transaction })}
+        />
+      );
     if (view.kind === "task")
       return (
         <>
@@ -190,6 +217,9 @@ export function LiveFactoryPage({
                 ])
               }
               onAgent={onAgent}
+              onTransaction={(id) =>
+                push({ kind: "transaction", link: { id, name: "所属事务" } })
+              }
               onChange={feed.refresh}
               refreshTask={() => {
                 tracked.retry();
@@ -248,16 +278,35 @@ export function LiveFactoryPage({
       ? nameForArea(view.area)
       : view?.kind === "task"
         ? tracked.data?.task.goal || view.link.title
-        : view?.kind === "agent"
-          ? "智能体版本详情"
-          : "工单队列";
+        : view?.kind === "transactions"
+          ? "事务"
+          : view?.kind === "transaction"
+            ? "事务详情"
+            : view?.kind === "agent"
+              ? "智能体包版本详情"
+              : "工单队列";
   return (
     <section className="fc fc-live" aria-label="智能工厂">
       <header className="fc-head">
         <h1>智能工厂</h1>
         <div className="fc-tabs">
-          <button aria-pressed={!task} onClick={overview}>
+          <button
+            aria-pressed={
+              !task &&
+              view?.kind !== "transaction" &&
+              view?.kind !== "transactions"
+            }
+            onClick={overview}
+          >
             全厂总览
+          </button>
+          <button
+            aria-pressed={
+              view?.kind === "transaction" || view?.kind === "transactions"
+            }
+            onClick={() => setHistory([{ kind: "transactions" }])}
+          >
+            事务
           </button>
           <button
             aria-pressed={!!task}
@@ -427,6 +476,7 @@ export function LiveFactoryPage({
       {modal?.kind === "new" && (
         <RequirementForm
           seed={modal.scope}
+          transaction={modal.transaction}
           stale={readBlocked}
           onClose={() => setModal(null)}
           onCreated={onTask}

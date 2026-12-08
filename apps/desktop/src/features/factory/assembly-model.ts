@@ -22,6 +22,7 @@ export type ResourceSelection = TaskScope & {
   skills: string[];
 };
 export type AssemblyConfig = ResourceSelection & {
+  bundledScriptPaths?: string[];
   useRuntimeNative?: boolean;
   nativeSkills?: string[];
   agentId: string;
@@ -31,6 +32,7 @@ export type AssemblyConfig = ResourceSelection & {
   description: string;
   workflow: string;
   criteria: string[];
+  criterionPolicies?: unknown; // Legacy drafts may still contain this property.
 };
 export function emptyConfig(): AssemblyConfig {
   return {
@@ -64,6 +66,7 @@ export type NativeSkillOption = AssemblyOption & {
   available: boolean;
 };
 export type AssemblyOptions = {
+  supportsPartialResourceSelections?: boolean;
   skills: AssemblyOption[];
   runtimeNative?: { runtime: "codex"; available: boolean; reason?: string };
   nativeSkills?: NativeSkillOption[];
@@ -126,11 +129,53 @@ export type Candidate = {
   buildEnvironment?: string;
   trialConcerns?: { line: number; reason: string; verification: string }[];
 };
+export type FixedCaseOrigin = {
+  kind: "version" | "inherited" | "trial";
+  candidateId?: string;
+  runId?: string;
+  version?: string;
+};
+export type CaseBaseline = {
+  candidateId: string;
+  version: string;
+  packageDigest: string;
+  cases: { name: string; required: boolean; origin?: FixedCaseOrigin }[];
+};
+export type CaseSelection = Pick<
+  CaseBaseline,
+  "candidateId" | "packageDigest"
+> & {
+  keepNames: string[];
+};
+export type TrialCaseOptions = {
+  fixedCaseSelection?: CaseSelection;
+  promoteFixedCase?: { name: string; expectation: string };
+};
+export function caseOriginLabel(origin?: FixedCaseOrigin) {
+  if (!origin) return "旧版本未记录来源";
+  const version = origin.version ? " v" + origin.version : "";
+  switch (origin.kind) {
+    case "version":
+      return "装配生成" + version;
+    case "inherited":
+      return "继承自版本" + (version || " " + (origin.candidateId || "未知"));
+    case "trial":
+      return (
+        "由用户从样例保留" +
+        version +
+        (origin.runId ? " · 测试记录 " + origin.runId : "")
+      );
+    default:
+      return "来源未知";
+  }
+}
 export type AssemblyRun = {
   id: string;
   candidateId: string;
   packageDigest?: string;
   taskId: string;
+  trialMode?: "standalone" | "test_transaction";
+  transactionId?: string | null;
   state: string;
   feedback?: string;
   optimizationNeedsFeedback?: boolean;
@@ -145,10 +190,26 @@ export type AssemblyRun = {
   reviewId?: string | null;
   reviewRound?: number | null;
   reviewDecision?: string | null;
+  acceptanceModel?: "package_expectations";
+  acceptanceStage?: "preview" | "submit" | null;
+  externalWrite?: "real" | "simulated" | "unverified" | null;
   reviewDecidedAt?: string | null;
   businessReview?: { status: string; criteriaIds: string[] };
   receipts?: (Partial<AssemblyReceipt> | null)[];
+  deliveryGaps?: { criterionId: string; summary: string }[];
+  packageScriptIssues?: {
+    path?: string;
+    code: "invalid_arguments" | "execution_unconfirmed" | "exit_unconfirmed";
+  }[];
+  packageScriptExecutions?: {
+    path: string;
+    sha256: string;
+    exitCode: number;
+  }[];
   assertions: {
+    origin?: FixedCaseOrigin;
+    category?: "platform" | "expectation";
+    expectations?: string[];
     name: string;
     required: boolean;
     passed: boolean;
@@ -161,6 +222,9 @@ export type AssemblyRun = {
     requirement: string;
     basis?: string;
     source?: string;
+    stage?: string;
+    evidence?: string;
+    when?: string;
   }[];
   findings?: {
     id: string;
@@ -195,6 +259,9 @@ export type AssemblyOperation = {
   optimizationSource?: OptimizationSource | null;
 };
 export type AssemblyDraft = DraftSummary & {
+  trialModes?: ("standalone" | "test_transaction")[];
+  supportsPartialResourceSelections?: boolean;
+  supportsFixedCaseSelection?: boolean;
   workspaceCandidateId?: string | null;
   baseRelease?: { agentId: string; version: string } | null;
   deletedAt?: string | null;
@@ -204,18 +271,22 @@ export type AssemblyDraft = DraftSummary & {
     requestId?: string;
     operationId?: string;
     candidateId?: string;
+    outcome?: "partial";
   }[];
   operations: AssemblyOperation[];
   candidates: Candidate[];
   runs: AssemblyRun[];
-  suggestions?: Partial<ResourceSelection>;
+  suggestions?: Partial<ResourceSelection> & {
+    autoSelect?: (keyof ResourceSelection)[];
+    pendingRequirement?: { requirement: string; reason: string };
+  };
 };
 export type UpgradeEntry =
   | { kind: "assembly"; draftId: string }
   | { kind: "package"; agentId: string; version: string };
 
 export async function prepareAgentUpgrade(agent: Agent): Promise<UpgradeEntry> {
-  if (!agent.assembly)
+  if (!agent.assembly || agent.assembly.submission)
     return { kind: "package", agentId: agent.agentId, version: agent.version };
   const draft = await factoryApi.post<DraftSummary>(assemblies, {
     baseRelease: { agentId: agent.agentId, version: agent.version },
@@ -389,8 +460,7 @@ export function trialBlock(
   }
   if (!required.length)
     return {
-      message:
-        "这次测试没有必需固定用例的结果。请补充固定用例，重新生成并测试。",
+      message: "尚未收到这次固定测试的结果，请刷新测试记录或重新测试。",
       action: "edit",
     };
   if (run.candidateCompleted === false)
@@ -400,10 +470,7 @@ export function trialBlock(
     };
   const { status, criteriaIds } =
     run.businessReview ?? legacyBusinessReview(run);
-  const names = criteriaIds
-    .map((id) => run.criteria?.find((c) => c.id === id)?.requirement || id)
-    .join("、");
-  const items = names ? "（" + names + "）" : "";
+  const items = criteriaIds.length ? `（${criteriaIds.length} 项）` : "";
   switch (status) {
     case "met":
     case "human_confirmed":
@@ -429,7 +496,7 @@ export function trialBlock(
     case "no_criteria":
       return {
         message:
-          "工单缺少必需的样例验收条件。请在组装页核对工作说明与验收条件，再重新测试。",
+          "这次测试尚未记录用户期望。请核对装配对话中的工作说明后重新测试。",
         action: "edit",
       };
     case "missing":
@@ -441,6 +508,11 @@ export function trialBlock(
         action: "edit",
       };
     case "needs_review":
+      if (
+        run.acceptanceModel === "package_expectations" &&
+        run.state === "awaiting_review"
+      )
+        return null;
       return run.state === "awaiting_review"
         ? {
             message:

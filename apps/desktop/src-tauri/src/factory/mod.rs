@@ -4,6 +4,7 @@ mod connection;
 mod download;
 pub(crate) use download::suggested_name;
 mod route;
+pub mod studio;
 pub(crate) mod upload;
 
 use crate::{config::secret_store::SystemCredentialStore, database::Database};
@@ -20,6 +21,7 @@ const MAX_JSON: usize = 16 * 1024 * 1024;
 
 pub struct FactoryBridge {
     connection: ConnectionStore<SystemCredentialStore>,
+    assembly: ConnectionStore<SystemCredentialStore>,
     client: Client,
     reads: Mutex<HashMap<Uuid, AbortHandle>>,
 }
@@ -32,6 +34,7 @@ impl FactoryBridge {
             .connect_timeout(Duration::from_secs(6))
             .build()?;
         Ok(Self {
+            assembly: ConnectionStore::assembly(database.clone(), SystemCredentialStore),
             connection: ConnectionStore::new(database, SystemCredentialStore),
             client,
             reads: Mutex::new(HashMap::new()),
@@ -194,7 +197,7 @@ async fn json_request(
     body: Option<Value>,
     key: Option<String>,
 ) -> Result<Value, String> {
-    let timeout = if method == Method::POST {
+    let timeout = if method != Method::GET {
         120
     } else if path.starts_with("/v1/factory/changes") {
         40
@@ -206,7 +209,7 @@ async fn json_request(
         .bearer_auth(auth.token)
         .header(header::ACCEPT, "application/json")
         .timeout(Duration::from_secs(timeout));
-    if method == Method::POST {
+    if method != Method::GET {
         let body = body.unwrap_or_else(|| serde_json::json!({}));
         if !body.is_object() {
             return Err("工厂操作需要有效的参数。".to_owned());
@@ -221,9 +224,9 @@ async fn json_request(
     } else if body.is_some() {
         return Err("工厂查询参数无效。".to_owned());
     }
-    if (path.ends_with("/respond") || (path.ends_with("/review") && key.is_some()))
-        && method == Method::POST
-    {
+    let accepts_key = path.ends_with("/review")
+        || (path.starts_with("/v1/transactions/") && path.ends_with("/tasks"));
+    if (path.ends_with("/respond") || (accepts_key && key.is_some())) && method == Method::POST {
         let key = key.unwrap_or_else(|| Uuid::new_v4().to_string());
         if key.is_empty()
             || key.len() > 160
@@ -306,11 +309,7 @@ pub async fn factory_request(
     request_id: Option<String>,
 ) -> Result<Value, String> {
     route::validate(&method, &path)?;
-    let method = if method == "POST" {
-        Method::POST
-    } else {
-        Method::GET
-    };
+    let method = Method::from_bytes(method.as_bytes()).map_err(|_| WIRE_ERROR)?;
     let auth = state.connection.for_live()?;
     let future = json_request(
         &state.client,
@@ -375,12 +374,32 @@ pub async fn factory_download(
     artifact_id: String,
     file_name: String,
 ) -> Result<bool, String> {
-    let auth = state.connection.for_live()?;
-    tauri::async_runtime::spawn_blocking(move || {
-        download::download(app, auth, task_id, artifact_id, file_name)
-    })
-    .await
-    .map_err(|_| "交付物下载中断。".to_owned())?
+    let route = route::artifact(&task_id, &artifact_id)?;
+    save_delivery(app, state.connection.for_live()?, route, file_name).await
+}
+
+#[tauri::command]
+pub async fn factory_download_transaction_result(
+    app: tauri::AppHandle,
+    state: State<'_, FactoryBridge>,
+    transaction_id: String,
+    memory_id: String,
+    index: u32,
+    file_name: String,
+) -> Result<bool, String> {
+    let route = route::transaction_result(&transaction_id, &memory_id, index)?;
+    save_delivery(app, state.connection.for_live()?, route, file_name).await
+}
+
+async fn save_delivery(
+    app: tauri::AppHandle,
+    auth: Auth,
+    route: String,
+    name: String,
+) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || download::download(app, auth, route, name))
+        .await
+        .map_err(|_| "交付物下载中断。".to_owned())?
 }
 
 #[tauri::command]

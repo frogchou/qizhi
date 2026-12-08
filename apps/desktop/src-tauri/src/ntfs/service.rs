@@ -2,14 +2,11 @@
 use std::collections::HashSet;
 
 #[cfg(windows)]
-use windows_sys::Win32::Foundation::ERROR_JOURNAL_ENTRY_DELETED;
-
-#[cfg(windows)]
 use crate::ntfs::{
     control::IndexExecutor,
     indexer::{IndexSourcePage, JournalCursor, NtfsIndexer, ReplayStatus, UsnVolumeSource},
     model::{CallerIndexPolicy, IndexEntry, UsnCheckpoint, VolumeDescriptor, VolumeState},
-    replay::{ReplayError, read_replay_page, retained_cursor},
+    replay::{read_replay_page, replay_retained_pages},
     repository::NtfsIndexRepository,
     snapshot::read_snapshot_page,
     usn::UsnRecord,
@@ -171,54 +168,28 @@ impl UsnVolumeSource for WindowsUsnVolumeSource {
             .usn_journal_id
             .parse::<u64>()
             .map_err(|_| "本地 USN 检查点格式无效".to_owned())?;
-        let mut cursor = checkpoint
+        let cursor = checkpoint
             .next_usn
             .parse::<i64>()
             .map_err(|_| "本地 USN 检查点格式无效".to_owned())?;
 
-        // Writing index pages can generate more USN records on this same volume.
-        // Leave those records for the next synchronization instead of chasing the journal tail.
         let required_from = required_from
             .parse::<i64>()
             .map_err(|_| "本地 USN 检查点格式无效".to_owned())?;
-        let mut journal = query_journal(&handle).map_err(|error| error.to_string())?;
-        let replay_end = journal.next_usn;
-        for _ in 0..1_000_000 {
-            let Some(start) =
-                retained_cursor(&journal, &checkpoint.usn_journal_id, cursor, required_from)
-            else {
-                return Ok(ReplayStatus::HistoryLost);
-            };
-            cursor = start;
-            if cursor >= replay_end {
-                return Ok(ReplayStatus::Complete);
-            }
-            let page = match read_replay_page(&handle, cursor, journal_id) {
-                Ok(page) => page,
-                Err(ReplayError::Windows(error)) if error.code == ERROR_JOURNAL_ENTRY_DELETED => {
-                    journal = query_journal(&handle).map_err(|error| error.to_string())?;
-                    if journal.first_usn <= cursor {
-                        return Ok(ReplayStatus::HistoryLost);
-                    }
-                    continue;
-                }
-                Err(error) => return Err(format!("无法读取 NTFS 变更日志: {error:?}")),
-            };
-            let next_usn = page
-                .next_usn
-                .parse::<i64>()
-                .map_err(|_| "Windows 返回了无效的 USN 检查点".to_owned())?;
-            if next_usn <= cursor {
-                return Err("NTFS 变更日志未推进，请重试。".to_owned());
-            }
-            cursor = next_usn;
-            on_page(IndexSourcePage {
-                next_usn: cursor.to_string(),
-                entries: page.records.iter().map(entry_from_record).collect(),
-                events: vec![],
-            })?;
-        }
-        Err("NTFS 日志回放超出单次同步范围，请重试。".to_owned())
+        replay_retained_pages(
+            &checkpoint.usn_journal_id,
+            cursor,
+            required_from,
+            || query_journal(&handle).map_err(|error| error.to_string()),
+            |start| read_replay_page(&handle, start, journal_id),
+            |page| {
+                on_page(IndexSourcePage {
+                    next_usn: page.next_usn,
+                    entries: page.records.iter().map(entry_from_record).collect(),
+                    events: vec![],
+                })
+            },
+        )
     }
 }
 

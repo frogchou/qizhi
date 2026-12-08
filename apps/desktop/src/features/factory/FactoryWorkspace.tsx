@@ -3,7 +3,8 @@ import { FeedbackNotice } from "../../components/FeedbackNotice";
 import { FactoryPage } from "./FactoryPage";
 import { useFactoryMode } from "./factory-client";
 import { LiveFactoryPage } from "./LiveFactoryPage";
-import type { FactoryNavigationTarget } from "./factory-model";
+import type { Agent, FactoryNavigationTarget } from "./factory-model";
+import { getStudioSettings } from "./studio-client";
 import { prepareAgentUpgrade, type UpgradeEntry } from "./assembly-model";
 
 const MacCampus = __QIZHI_MAC_CAMPUS__
@@ -17,6 +18,7 @@ type FactoryWorkspaceProps = {
   onOpenKnowledge: () => void;
   onOpenSettings: () => void;
   onOpenDraft: (endpoint: string, entry: UpgradeEntry) => void;
+  onOpenStudioAgent: (endpoint: string, agent: Agent) => void;
 };
 
 export function FactoryWorkspace(props: FactoryWorkspaceProps) {
@@ -37,6 +39,7 @@ function ConnectedFactoryWorkspace({
   onOpenKnowledge,
   onOpenSettings,
   onOpenDraft,
+  onOpenStudioAgent,
 }: FactoryWorkspaceProps) {
   const connection = useFactoryMode();
   if (connection.mode === "demo")
@@ -49,6 +52,11 @@ function ConnectedFactoryWorkspace({
         endpoint={connection.endpoint}
         initialTarget={initialTarget}
         onEditAgent={async (agent) => {
+          const studio = await getStudioSettings();
+          if (studio.mode === "live") {
+            onOpenStudioAgent(studio.endpoint, agent);
+            return;
+          }
           onOpenDraft(connection.endpoint, await prepareAgentUpgrade(agent));
         }}
         onKnowledge={onOpenKnowledge}

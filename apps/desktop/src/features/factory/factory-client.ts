@@ -6,6 +6,8 @@ import {
   factoryOrigin,
   isLoopback,
   safeFactoryId,
+  transactionRoot,
+  type TransactionPath,
   validFactoryRoute,
   type FactoryReadPath,
   type FactoryWritePath,
@@ -310,7 +312,7 @@ async function httpError(
 }
 
 async function browserFetch<T>(
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PATCH",
   path: string,
   token: string,
   read: (response: Response) => Promise<T>,
@@ -332,7 +334,7 @@ async function browserFetch<T>(
   const limit =
     options.artifact || options.multipart
       ? 600000
-      : method === "POST"
+      : method !== "GET"
         ? 120000
         : path.startsWith("/v1/factory/changes")
           ? 40000
@@ -346,7 +348,7 @@ async function browserFetch<T>(
       Accept: options.artifact ? "*/*" : "application/json",
       "X-Qizhi-Factory-Request": "1",
     };
-    if (method === "POST" && !options.multipart)
+    if (method !== "GET" && !options.multipart)
       headers["Content-Type"] = "application/json";
     if (options.idempotencyKey)
       headers["Idempotency-Key"] = options.idempotencyKey;
@@ -361,7 +363,7 @@ async function browserFetch<T>(
         referrerPolicy: "no-referrer",
         signal: controller.signal,
         body:
-          method === "POST"
+          method !== "GET"
             ? (options.multipart ?? JSON.stringify(options.body ?? {}))
             : undefined,
       });
@@ -382,7 +384,7 @@ async function browserFetch<T>(
   }
 }
 function browserJson<T>(
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PATCH",
   path: string,
   token: string,
   body?: unknown,
@@ -580,6 +582,36 @@ export const factoryApi = {
       ? desktopGet<T>(path, signal)
       : browserJson<T>("GET", path, activeBrowserToken(), undefined, signal);
   },
+  async patch<T>(path: TransactionPath, body: unknown): Promise<T> {
+    if (!validFactoryRoute("PATCH", path)) throw new Error(invalidRoute);
+    return isDesktop()
+      ? invoke<T>("factory_request", { method: "PATCH", path, body })
+      : browserJson<T>("PATCH", path, activeBrowserToken(), body);
+  },
+  async downloadTransactionResult(
+    transactionId: string,
+    memoryId: string,
+    index: number,
+    fileName: string,
+  ): Promise<boolean> {
+    const path = `${transactionRoot}/${transactionId}/results/${memoryId}/${index}`;
+    if (!validFactoryRoute("GET", path, true)) throw new Error(invalidRoute);
+    if (isDesktop())
+      return invoke<boolean>("factory_download_transaction_result", {
+        transactionId,
+        memoryId,
+        index,
+        fileName,
+      });
+    const blob = await browserFetch(
+      "GET",
+      path,
+      activeBrowserToken(),
+      (r) => r.blob(),
+      { artifact: true },
+    );
+    return downloadBlob(blob, fileName);
+  },
   async post<T>(
     path: FactoryWritePath,
     body?: unknown,
@@ -588,7 +620,8 @@ export const factoryApi = {
     if (!validFactoryRoute("POST", path)) throw new Error(invalidRoute);
     const idempotencyKey = path.endsWith("/respond")
       ? (options?.idempotencyKey ?? crypto.randomUUID())
-      : path.endsWith("/review")
+      : path.endsWith("/review") ||
+          (path.startsWith(transactionRoot + "/") && path.endsWith("/tasks"))
         ? options?.idempotencyKey
         : undefined;
     return isDesktop()

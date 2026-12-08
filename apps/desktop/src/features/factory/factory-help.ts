@@ -46,19 +46,20 @@ const helpCatalogue: Record<FactoryHelpId, FactoryHelp> = {
   "runtime-unknown": {
     title: "未识别运行时",
     description:
-      "中台保留了该运行时的原始标识；请在智能体版本说明中确认其实际执行方式。",
+      "中台保留了该运行时的原始标识，请在智能体包版本说明中确认其执行方式。",
   },
   task: {
     title: "工单",
     description: "一次需求从接收、规划、执行到验收的完整记录。",
   },
   agent: {
-    title: "智能体",
-    description: "可独立部署、审核和调度的能力服务。",
+    title: "智能体包",
+    description:
+      "封装能力说明、工作步骤、程序和运行时要求，可独立审核与发布。项目记忆归所属事务管理。",
   },
   "agent-version": {
-    title: "智能体版本",
-    description: "同一智能体的一次可追溯发布；中台只调度已上线版本。",
+    title: "智能体包版本",
+    description: "智能体包的一次可追溯发布，中台根据工单调度已上线版本。",
   },
   orchestration: {
     title: "任务编排",
@@ -66,7 +67,7 @@ const helpCatalogue: Record<FactoryHelpId, FactoryHelp> = {
   },
   "execution-instance": {
     title: "执行实例",
-    description: "某个智能体为一个工单节点启动的一次独立运行。",
+    description: "中台为工单节点启动指定智能体包版本后产生的一次独立运行。",
   },
   heartbeat: {
     title: "心跳",

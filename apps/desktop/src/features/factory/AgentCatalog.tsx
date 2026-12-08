@@ -113,7 +113,7 @@ export function AgentCatalog({
   return (
     <section className="version-catalog" aria-labelledby={id + "-title"}>
       <h3 id={id + "-title"}>
-        智能体版本
+        智能体包版本
         <ContextHelp id="agent-version" />
       </h3>
       <div className="version-catalog-tools">
@@ -130,7 +130,7 @@ export function AgentCatalog({
             <input
               ref={searchInput}
               type="search"
-              aria-label="搜索智能体版本"
+              aria-label="搜索智能体包版本"
               placeholder="搜索名称、标识、能力或版本号"
               maxLength={160}
               value={text}
@@ -308,8 +308,8 @@ export function AgentVersions({
             {!read.data.total && (
               <Empty>
                 {search || status || runtime
-                  ? "没有符合条件的智能体版本"
-                  : "尚无登记的智能体版本"}
+                  ? "没有符合条件的智能体包版本"
+                  : "尚无登记的智能体包版本"}
               </Empty>
             )}
           </div>
