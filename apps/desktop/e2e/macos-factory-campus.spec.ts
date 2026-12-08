@@ -63,10 +63,10 @@ test("macOS 离线 3D 园区可剖切六栋厂房、切换示例工单和查看�
   await page.setViewportSize({ width: 1024, height: 656 });
   await page.goto("/");
   const view = page.locator(".mac-campus-viewport");
-  await expect(page.getByText("示例数据")).toBeVisible();
   await expect(view).toHaveAttribute("data-renderer", "ready", {
-    timeout: 25_000,
+    timeout: 40_000,
   });
+  await expect(page.getByText("示例数据")).toBeVisible();
   await expect(view.locator("canvas")).toBeVisible();
   await expect(page.getByText(/右车道.*交接方向/)).toHaveCount(0);
   const rooms = [

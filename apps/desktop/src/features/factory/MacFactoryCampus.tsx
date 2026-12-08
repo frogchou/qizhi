@@ -55,6 +55,8 @@ type CampusActions = {
 
 export default function MacFactoryCampus(actions: CampusActions) {
   const connection = useFactoryMode();
+  if (connection.mode === "loading")
+    return <p role="status">正在读取工厂设置…</p>;
   return (
     <CampusView
       key={connection.revision}
