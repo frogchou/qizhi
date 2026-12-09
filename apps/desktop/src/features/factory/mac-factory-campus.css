@@ -1,0 +1,1016 @@
+.app-shell:has(.mac-campus) {
+  position: relative;
+  --campus-rail: 65px;
+}
+.app-shell:has(.mac-campus) > .workspace.factory-workspace {
+  padding: 0;
+  overflow: hidden;
+}
+.app-shell:has(.mac-campus) > .sidebar {
+  position: absolute;
+  z-index: 6;
+  top: 14px;
+  bottom: 14px;
+  left: 12px;
+  width: 47px;
+  height: auto;
+  padding: 9px 4px;
+  border: 1px solid #4b7798;
+  border-radius: 8px;
+  background: #0c2133ec;
+  color: #e3effb;
+}
+.app-shell:has(.mac-campus) > .sidebar .brand {
+  justify-content: center;
+  margin: 3px 0 15px;
+}
+.app-shell:has(.mac-campus) > .sidebar .brand-logo {
+  color: #91daff;
+  flex-basis: 24px;
+  width: 24px;
+  height: 24px;
+}
+.app-shell:has(.mac-campus)
+  > .sidebar
+  :is(.brand span, .nav-label, .sidebar-note, .basket-nav-label) {
+  display: none;
+}
+.app-shell:has(.mac-campus) > .sidebar .nav-item {
+  justify-content: center;
+  padding: 0;
+  min-height: 35px;
+  color: #b1c6d9;
+}
+.app-shell:has(.mac-campus) > .sidebar .nav-item:hover {
+  background: #153c58;
+  color: #fff;
+}
+.app-shell:has(.mac-campus) > .sidebar .nav-item.active {
+  background: #1d5b88;
+  color: #e2f3ff;
+}
+.app-shell:has(.mac-campus) > .sidebar .basket-navigation {
+  justify-content: center;
+  padding: 6px 0;
+  width: 100%;
+  color: #d8eaff;
+  background: #173952;
+  border-color: #355c7b;
+}
+.app-shell:has(.mac-campus) > .sidebar .basket-navigation > svg {
+  color: inherit;
+}
+.app-shell:has(.mac-campus) > .sidebar .basket-navigation:hover {
+  background: #204f73;
+}
+.app-shell:has(.mac-campus) > .sidebar .basket-nav-count {
+  font-size: 9px;
+}
+
+.mac-campus {
+  --campus-ink: #e8f1fb;
+  --campus-soft: #a6bfd6;
+  --campus-line: #385d7d;
+  --campus-paper: #0a20359e;
+  --campus-hud-text: #f1f8ff;
+  --campus-focus: #60d3ff;
+  isolation: isolate;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  color: var(--campus-ink);
+  font-family:
+    "PingFang SC",
+    "Hiragino Sans GB",
+    -apple-system,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  background: #a0bbca;
+  overflow: hidden;
+}
+
+.mac-campus button {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--campus-line);
+  border-radius: 5px;
+  background: #10283edb;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.mac-campus button:hover {
+  border-color: #6aa8d4;
+  background: #1d4262;
+}
+.mac-campus button:focus-visible {
+  outline: 2px solid var(--campus-focus);
+  outline-offset: 2px;
+}
+
+.mac-campus-map,
+.mac-campus-viewport,
+.mac-campus-canvas,
+.mac-campus-canvas canvas,
+.mac-campus-poster {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.mac-campus-poster {
+  object-fit: contain;
+}
+.mac-campus-canvas canvas {
+  cursor: grab;
+}
+.mac-campus-canvas canvas:active {
+  cursor: grabbing;
+}
+.mac-campus-viewport[data-transition="moving"] canvas {
+  cursor: default;
+}
+
+.mac-campus-header {
+  position: absolute;
+  z-index: 4;
+  inset: 14px 16px auto calc(var(--campus-rail) + 10px);
+  display: flex;
+  justify-content: space-between;
+  gap: 8px 14px;
+  align-items: flex-start;
+  pointer-events: none;
+}
+.mac-campus-location,
+.mac-campus-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.mac-campus-location {
+  color: var(--campus-hud-text);
+  min-height: 37px;
+  padding: 6px 14px;
+  border-inline-start: 2px solid #72d5ff;
+  background: linear-gradient(90deg, #091f33eb, #091f337d 90%, transparent);
+}
+.mac-campus-location h1 {
+  margin: 0;
+  font-size: clamp(15px, 1.55vw, 21px);
+  font-weight: 650;
+  letter-spacing: 0.045em;
+  line-height: 1.2;
+}
+.mac-campus-location span {
+  color: #b3cee3;
+  font-size: 13px;
+}
+.mac-campus-header button {
+  pointer-events: auto;
+}
+.mac-campus-header-actions button {
+  min-height: 37px;
+  box-shadow: 0 3px 13px #233b321f;
+}
+.mac-campus-mode {
+  color: #bfd8ec;
+  font-size: 12px;
+  padding: 4px 6px;
+  background: #0b263cdb;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+.mac-campus-mode[data-live="true"] {
+  color: #c9f3dc;
+  background: #0d3328db;
+}
+
+.mac-campus-view-note,
+.mac-campus-gesture-hint {
+  position: absolute;
+  bottom: 18px;
+  padding: 5px 8px;
+  background: #0c2237e8;
+  border: 1px solid #477495;
+  border-radius: 7px;
+  color: #c4ddf0;
+  font-size: 12px;
+  pointer-events: none;
+}
+.mac-campus-view-note,
+.mac-campus-gesture-hint {
+  right: 17px;
+}
+.mac-campus:has(.mac-campus-dock) .mac-campus-gesture-hint {
+  visibility: hidden;
+}
+.mac-campus button.mac-campus-hotspot {
+  position: absolute;
+  transform: translate(-50%, -85%);
+  padding: 4px 8px;
+  border-color: #4c7493;
+  background: #0e263ddf;
+  box-shadow: 0 2px 7px #00152e60;
+  font-size: clamp(11px, 1vw, 13px);
+  white-space: nowrap;
+}
+.mac-campus-hotspot span {
+  margin-left: 4px;
+  color: #ffce83;
+}
+.mac-campus button.mac-campus-hotspot[data-building] {
+  padding: 3px 7px;
+  border-color: #7898ab65;
+  background: #10263cba;
+  box-shadow: 0 1px 4px #152b3c4d;
+  font-size: clamp(11px, 1vw, 12px);
+}
+.mac-campus button.mac-campus-hotspot[data-building="hub"] {
+  border-color: #c7dfef8f;
+  background: #153655e6;
+  font-size: clamp(12px, 1.1vw, 14px);
+  font-weight: 650;
+}
+.mac-campus
+  button.mac-campus-hotspot[data-building]:is(:hover, :focus-visible) {
+  border-color: #9ed9f4;
+  background: #1b4a6e;
+}
+.mac-campus button.mac-campus-hotspot[data-building][data-visited="true"] {
+  border-color: #64bce0;
+  background: #154260;
+}
+.mac-campus button.mac-campus-hotspot[data-building][data-waiting="true"] {
+  border-color: #d2974e;
+  background: #503811;
+}
+.mac-campus button.mac-campus-station {
+  transform: translate(-50%, -100%);
+  color: #e5f4ff;
+  background: #142e46;
+  border-color: #507592;
+}
+.mac-campus button.mac-campus-station::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border: 1px solid #99daff;
+  border-radius: 50%;
+}
+.mac-campus button.mac-campus-station:hover {
+  background: #1d466b;
+}
+.mac-campus button.mac-campus-station[aria-pressed="true"] {
+  background: #1f5a84;
+  color: #f4faff;
+  border-color: #61cbff;
+}
+.mac-campus button.mac-campus-station[aria-pressed="true"]::before {
+  background: #60bded;
+  border-color: #60bded;
+}
+.mac-campus .mac-campus-vehicle-tag {
+  position: absolute;
+  z-index: 1;
+  translate: calc(-50% + var(--badge-x, 0px)) calc(-110% + var(--badge-y, 0px));
+  visibility: hidden;
+  border: 1px solid #5498bc;
+  border-radius: 7px;
+  background: #123b59f2;
+  color: #fff;
+  padding: 4px 7px;
+  font-size: clamp(11px, 1vw, 13px);
+  line-height: 1.25;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px #01142459;
+}
+.mac-campus-vehicle-tag::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: clamp(5px, calc(50% - 4px - var(--badge-x, 0px)), calc(100% - 13px));
+  border: 4px solid transparent;
+  border-top-color: #264a68;
+}
+.mac-campus .mac-campus-vehicle-tag[data-waiting="true"] {
+  background: #4b341b;
+  border-color: #b48652;
+  color: #ffdc9a;
+}
+.mac-campus-vehicle-tag[data-waiting="true"]::after {
+  border-top-color: #b48652;
+}
+.mac-campus .mac-campus-vehicle-tag[aria-pressed="true"] {
+  outline: 2px solid #eaf8ff;
+  outline-offset: 2px;
+}
+
+.mac-campus-dock {
+  position: absolute;
+  z-index: 3;
+  left: calc(var(--campus-rail) + 10px);
+  right: 16px;
+  bottom: 16px;
+  max-width: 900px;
+  max-height: min(34%, 240px);
+  margin-inline: auto;
+  padding: 13px 17px 15px;
+  overflow: hidden;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 11px;
+  border: 1px solid #446b8b;
+  border-radius: 7px;
+  background: var(--campus-paper);
+  backdrop-filter: blur(6px);
+  box-shadow:
+    inset 0 1px #78c7f01c,
+    0 12px 33px #04132378;
+  animation: mac-campus-dock-enter 155ms ease-out;
+}
+@keyframes mac-campus-dock-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.mac-campus-dock-heading,
+.mac-campus-title,
+.mac-campus-dock-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+}
+.mac-campus-dock-heading,
+.mac-campus-dock-footer {
+  justify-content: space-between;
+}
+.mac-campus-dock[data-panel="group"] {
+  max-height: min(52%, 408px);
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+.mac-campus-dock[data-panel="group"] .mac-campus-records {
+  min-height: 0;
+  overflow-y: auto;
+}
+.mac-campus-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-top: 1px solid #4b71994d;
+  padding-top: 7px;
+  color: var(--campus-soft);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.mac-campus-pagination button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.mac-campus-dock[data-panel="station"] {
+  left: auto;
+  width: min(440px, calc(100% - var(--campus-rail) - 27px));
+  box-sizing: border-box;
+}
+.mac-campus-dock[data-panel="group"],
+.mac-campus-dock[data-panel="records"] {
+  max-width: 640px;
+}
+.mac-campus-dock:is([data-panel="group"], [data-panel="records"])
+  .mac-campus-records {
+  display: grid;
+  gap: 4px;
+}
+.mac-campus-dock:is([data-panel="group"], [data-panel="records"])
+  .mac-campus-records
+  button {
+  width: 100%;
+  justify-content: space-between;
+  padding: 9px 12px;
+}
+.mac-campus-dock-heading {
+  padding-block-end: 8px;
+  border-block-end: 1px solid #3e678c70;
+}
+.mac-campus-dock-body {
+  display: grid;
+  align-content: start;
+  gap: 11px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.mac-campus-dock h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 660;
+  letter-spacing: 0.02em;
+}
+.mac-campus-dock h2:focus {
+  outline: none;
+}
+.mac-campus-dock button.mac-campus-back {
+  min-height: 28px;
+  padding: 4px 8px;
+  color: #bbd8ee;
+  margin-inline-start: auto;
+}
+.mac-campus-group-route,
+.mac-campus-station-description,
+.mac-campus-dock-footer p {
+  margin: 0;
+  color: var(--campus-soft);
+  font-size: 13px;
+}
+.mac-campus-metrics {
+  position: absolute;
+  z-index: 2;
+  top: 66px;
+  left: calc(var(--campus-rail) + 10px);
+  border-left: 1px solid #6eabca;
+  background: linear-gradient(90deg, #091e31e0 5%, #091e3177 84%, transparent);
+  min-width: 175px;
+  padding: 6px 13px 8px;
+  pointer-events: none;
+}
+.mac-campus-metrics dl,
+.mac-campus-metrics dd {
+  margin: 0;
+}
+.mac-campus-metrics dl {
+  display: flex;
+  gap: 13px;
+}
+.mac-campus-metrics dl > div + div {
+  border-left: 1px solid #5c8caa65;
+  padding-inline-start: 13px;
+}
+.mac-campus-metrics dt {
+  color: #c4deee;
+  line-height: 18px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+.mac-campus-metrics dd,
+.mac-campus-group-route span {
+  font-family: "DIN Alternate", "SF Mono", "PingFang SC", monospace;
+  font-variant-numeric: tabular-nums;
+}
+.mac-campus-metrics dd {
+  color: #e6f8ff;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.02;
+}
+.mac-campus-metrics dl > div + div dd {
+  color: #ffd58d;
+}
+.mac-campus-live-status {
+  margin: 6px 0 0;
+  max-width: 240px;
+  color: #9fd6ef;
+  font-size: 11px;
+  line-height: 1.45;
+  letter-spacing: 0.02em;
+}
+.mac-campus-snapshot-time {
+  display: block;
+  font-size: inherit;
+}
+.mac-campus-live-status[data-error="true"] {
+  color: #ffc9a3;
+}
+.mac-campus-group-route span {
+  margin-inline-start: 12px;
+  color: #8ad8ff;
+  font-weight: 620;
+}
+
+.mac-campus-records,
+.mac-campus-timeline,
+.mac-campus-outputs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 9px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mac-campus-records li,
+.mac-campus-outputs li {
+  min-width: 0;
+  max-width: 100%;
+}
+.mac-campus-records button {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  text-align: left;
+  max-width: 100%;
+}
+.mac-campus-records button[aria-pressed="true"] {
+  background: #1c5076;
+}
+.mac-campus-records span,
+.mac-campus-dock-footer > span,
+.mac-campus-outputs small {
+  color: var(--campus-soft);
+  font-size: 12px;
+}
+.mac-campus-task-status {
+  color: #9fe4ff;
+  background: #143b57;
+  padding: 3px 7px;
+  border-radius: 5px;
+  font-size: 12px;
+}
+.mac-campus-task-status[data-waiting="true"] {
+  color: #ffd99a;
+  background: #47321d;
+}
+.mac-campus-timeline {
+  gap: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding: 3px 0 6px;
+}
+.mac-campus-timeline li {
+  min-width: max-content;
+  flex: 1 0 auto;
+  position: relative;
+}
+.mac-campus-timeline li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 12px;
+  height: 1px;
+  background: #609fc2;
+}
+.mac-campus-timeline [data-first="true"]::before {
+  left: 50%;
+}
+.mac-campus-timeline [data-last="true"]::before {
+  right: 50%;
+}
+.mac-campus-timeline button {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 2px 8px 3px;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+}
+.mac-campus-timeline button:hover {
+  background: #2e5a775c;
+}
+.mac-campus-timeline i {
+  width: 13px;
+  height: 13px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid #6bbfe7;
+  background: #0d2539;
+  box-shadow: 0 0 0 3px #102c42;
+}
+.mac-campus-timeline [data-waiting="true"] button {
+  color: #ffda9b;
+}
+.mac-campus-timeline [data-waiting="true"] i {
+  border-color: #ffd389;
+  border-radius: 3px;
+  background: #8e591f;
+  rotate: 45deg;
+}
+.mac-campus-outputs button {
+  padding: 5px 8px;
+  text-align: left;
+}
+
+.mac-campus :is(.mac-campus-artifact > dialog, .mac-campus-decision dialog) {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(620px, calc(100% - 40px));
+  max-height: min(75vh, 580px);
+  padding: 20px 22px 23px;
+  box-sizing: border-box;
+  color: var(--campus-ink);
+  background: var(--campus-paper);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--campus-line);
+  border-radius: 15px;
+  box-shadow: 0 20px 70px #0312239c;
+}
+.mac-campus
+  :is(.mac-campus-artifact > dialog, .mac-campus-decision dialog)::backdrop {
+  background: #08162324;
+}
+.mac-campus .mac-campus-artifact > dialog[open] {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  width: min(780px, calc(100% - 40px));
+  max-height: min(78vh, 720px);
+  overflow: hidden;
+}
+.mac-campus .mac-campus-artifact h2 {
+  color: var(--campus-ink);
+  overflow-wrap: anywhere;
+}
+.mac-campus-artifact-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: var(--campus-soft);
+}
+.mac-campus-artifact-content {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-top: 10px;
+  border-top: 1px solid var(--campus-line);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.mac-campus-artifact-content > :first-child {
+  margin-top: 0;
+}
+.mac-campus-artifact-content pre {
+  white-space: pre-wrap;
+}
+.mac-campus-artifact-content > img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+}
+@media (max-width: 660px) {
+  .mac-campus-header {
+    flex-wrap: wrap;
+  }
+  .mac-campus-dock {
+    padding-inline: 10px;
+    max-height: 45%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mac-campus-dock {
+    animation: none;
+  }
+}
+
+.mac-campus [data-operation="running"] {
+  --campus-operation-ink: #c5f6ff;
+  --campus-operation-paper: #0d4653;
+  --campus-operation-line: #5bd1dc;
+}
+.mac-campus [data-operation="waiting"] {
+  --campus-operation-ink: #ffe0a4;
+  --campus-operation-paper: #48341c;
+  --campus-operation-line: #b38b59;
+}
+.mac-campus [data-operation="idle"] {
+  --campus-operation-ink: #c8d7e3;
+  --campus-operation-paper: #26384a;
+  --campus-operation-line: #708699;
+}
+.mac-campus button.mac-campus-station[data-operation],
+.mac-campus .mac-campus-equipment-status {
+  color: var(--campus-operation-ink);
+  background: var(--campus-operation-paper);
+  border: 1px solid var(--campus-operation-line);
+}
+.mac-campus button.mac-campus-station[data-operation]::before {
+  border-color: currentColor;
+  background: transparent;
+  flex: none;
+}
+.mac-campus button.mac-campus-station[data-operation="running"]::before {
+  border-radius: 1px;
+  border-width: 0 0 0 5px;
+  border-left-color: currentColor;
+  border-top: 3px solid transparent;
+  border-bottom: 3px solid transparent;
+  width: 0;
+  height: 0;
+}
+.mac-campus button.mac-campus-station[data-operation="waiting"]::before {
+  border-radius: 0;
+  border-width: 0 2px;
+  width: 3px;
+  height: 7px;
+}
+.mac-campus button.mac-campus-station[data-operation][aria-pressed="true"] {
+  outline: 2px solid #ebfaff;
+  outline-offset: 2px;
+}
+.mac-campus button.mac-campus-station[data-operation]:focus-visible {
+  outline: 2px solid #77d7ff;
+  outline-offset: 2px;
+}
+.mac-campus-station small {
+  color: inherit;
+  padding-inline-start: 6px;
+  border-inline-start: 1px solid var(--campus-operation-line);
+  font-size: 11px;
+  font-weight: 630;
+}
+.mac-campus-equipment-status {
+  border-radius: 5px;
+  padding: 3px 7px;
+  font-size: 12px;
+}
+.mac-campus-station-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+  color: var(--campus-soft);
+  font-size: 13px;
+}
+
+.mac-campus button.mac-campus-showcase-toggle {
+  border-color: #4b8db9;
+  background: #16486e;
+  color: #edf8ff;
+}
+.mac-campus button.mac-campus-showcase-toggle:hover {
+  background: #206697;
+}
+.mac-campus-showcase-caption {
+  position: absolute;
+  left: calc(var(--campus-rail) + 14px);
+  bottom: 22px;
+  display: grid;
+  gap: 3px;
+  padding: 10px 14px;
+  border-radius: 9px;
+  color: #e9f5ff;
+  background: #0a2339e8;
+  box-shadow: 0 3px 12px #01142570;
+  pointer-events: none;
+}
+.mac-campus-showcase-caption span {
+  color: #aac9e2;
+  font-size: 12px;
+}
+
+.mac-campus {
+  --campus-workbench-width: clamp(265px, 25vw, 340px);
+  --campus-workbench-space: calc(var(--campus-workbench-width) + 28px);
+}
+.mac-campus:has(.mac-campus-workbench[data-collapsed="true"]) {
+  --campus-workbench-space: 0px;
+}
+.mac-campus-dock {
+  right: calc(var(--campus-workbench-space) + 14px);
+  max-height: min(37%, 325px);
+}
+.mac-campus-workbench {
+  position: absolute;
+  z-index: 4;
+  top: 64px;
+  right: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  width: var(--campus-workbench-width);
+  max-height: calc(100% - 81px);
+  padding: 12px;
+  border: 1px solid #456889;
+  border-radius: 8px;
+  background: var(--campus-paper);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 12px 30px #061c3373;
+}
+.mac-campus-workbench[data-collapsed="true"] {
+  width: min(var(--campus-workbench-width), 215px);
+}
+.mac-campus-workbench-heading,
+.mac-campus-workbench-categories,
+.mac-campus-tour-step nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mac-campus-workbench-heading {
+  justify-content: space-between;
+}
+.mac-campus-workbench h2,
+.mac-campus-workbench p {
+  margin: 0;
+}
+.mac-campus-workbench h2 {
+  font-size: 16px;
+}
+.mac-campus-workbench-heading button {
+  font-size: 12px;
+  padding-block: 4px;
+}
+.mac-campus-workbench-current {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 7px;
+  align-items: baseline;
+  color: var(--campus-soft);
+  font-size: 12px;
+}
+.mac-campus-workbench-current strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #dff6ff;
+}
+.mac-campus-workbench > div:last-child {
+  overflow: auto;
+  min-height: 0;
+}
+.mac-campus-workbench-categories {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-block: 3px 6px;
+  background: #10273d66;
+}
+.mac-campus-workbench-categories button {
+  flex: 1;
+  padding-inline: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.mac-campus-workbench-categories button[aria-pressed="true"],
+.mac-campus-workbench-list button[aria-pressed="true"] {
+  border-color: #65b9e1;
+  background: #1c4869ad;
+}
+.mac-campus-workbench-list,
+.mac-campus-trace-list {
+  display: grid;
+  gap: 7px;
+  list-style: none;
+  padding: 0;
+  margin: 6px 0 0;
+}
+.mac-campus
+  .mac-campus-workbench-list
+  button:not([aria-pressed="true"]):not(:hover) {
+  background: #10283e66;
+}
+.mac-campus-workbench-list button {
+  align-items: stretch;
+  display: grid;
+  gap: 3px;
+  justify-content: stretch;
+  text-align: left;
+  width: 100%;
+  padding: 8px 9px;
+}
+.mac-campus-workbench-list button > strong {
+  overflow-wrap: anywhere;
+}
+.mac-campus-workbench-list button > span {
+  display: flex;
+  justify-content: space-between;
+  color: var(--campus-soft);
+  font-size: 11px;
+}
+.mac-campus-workbench-list [data-category="action"] {
+  color: #ffd897;
+}
+.mac-campus-workbench-message,
+.mac-campus-workbench-more {
+  margin-top: 8px;
+  font-size: 12px;
+}
+.mac-campus-workbench-message p {
+  margin-bottom: 6px;
+}
+.mac-campus-connection-note {
+  position: absolute;
+  z-index: 2;
+  top: 62px;
+  left: calc(var(--campus-rail) + 10px);
+  max-width: min(50%, 340px);
+  padding: 6px 10px;
+  margin: 0;
+  background: #0b293f;
+  border-radius: 5px;
+  font-size: 12px;
+}
+.mac-campus-trace-step,
+.mac-campus-decision {
+  border: 1px solid var(--campus-line);
+  border-radius: 6px;
+  padding: 9px 12px;
+}
+.mac-campus-decision {
+  border-color: #aa8050;
+  background: #4a342b60;
+}
+.mac-campus-trace-step h3,
+.mac-campus-decision h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+.mac-campus-dock p {
+  margin-block: 5px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.mac-campus-trace-step small,
+.mac-campus-relation,
+.mac-campus-gap {
+  color: var(--campus-soft);
+  font-size: 12px;
+}
+.mac-campus-building-links nav,
+.mac-campus-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.mac-campus-dock summary {
+  cursor: pointer;
+  color: #b3e5ff;
+}
+.mac-campus-evidence {
+  border-left: 2px solid #a98259;
+  margin: 6px 0;
+  padding-left: 9px;
+}
+.mac-campus .mac-campus-decision .assembly-question {
+  --q-ink: var(--campus-ink);
+  --q-muted: var(--campus-soft);
+  --q-surface: #182c3f;
+  --q-border: var(--campus-line);
+  --q-ring: var(--campus-focus);
+  display: grid;
+  gap: 5px;
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.mac-campus .mac-campus-decision .assembly-field {
+  color: inherit;
+  margin: 0;
+}
+.mac-campus .mac-campus-decision .ui-action {
+  justify-self: start;
+  border-color: #688497;
+  color: var(--campus-ink);
+}
+.mac-campus .mac-campus-decision .ui-primary {
+  background: #235758;
+  border-color: #68afa5;
+}
+.mac-campus .mac-campus-decision .live-attachments {
+  margin: 3px 0 5px;
+}
+.mac-campus-tour-step nav {
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.mac-campus button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+@media (max-width: 860px) {
+  .mac-campus {
+    --campus-workbench-space: 0px;
+  }
+  .mac-campus-workbench {
+    max-height: 40%;
+  }
+}
+@media (max-width: 660px) {
+  .mac-campus-workbench {
+    top: 94px;
+    right: 10px;
+    width: min(var(--campus-workbench-width), calc(100% - 84px));
+    max-height: 37%;
+  }
+  .mac-campus-dock {
+    right: 10px;
+    max-height: 42%;
+  }
+}

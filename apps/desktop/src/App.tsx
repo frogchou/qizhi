@@ -137,6 +137,7 @@ function App({ commands = unavailableCommands }: { commands?: QizhiCommands }) {
             <FeedbackScope active={route === "factory"}>
               <FactoryWorkspace
                 active={route === "factory"}
+                desktopPlatform={commands.desktopPlatform}
                 initialTarget={factoryTarget}
                 onOpenKnowledge={() => navigate("knowledge")}
                 onOpenSettings={openConnectionSettings}

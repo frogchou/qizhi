@@ -124,6 +124,8 @@ function FactoryView({
   autoDemo,
   setAutoDemo,
   onOpenKnowledge,
+  onOpenCampus,
+  initialCreate,
 }: {
   autoDemo: boolean;
   setAutoDemo: (enabled: boolean) => void;
@@ -132,12 +134,16 @@ function FactoryView({
   speed: number;
   setSpeed: (n: number) => void;
   onOpenKnowledge: () => void;
+  onOpenCampus?: () => void;
+  initialCreate?: boolean;
 }) {
   const [id, setId] = useState<number | null>(null);
   const [queueOpen, setQueueOpen] = useState(false);
   const [area, setArea] = useState<Area | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
-  const [modal, setModal] = useState<"new" | "log" | "result" | null>(null);
+  const [modal, setModal] = useState<"new" | "log" | "result" | null>(
+    initialCreate ? "new" : null,
+  );
   const [title, setTitle] = useState("");
   const [manual, setManual] = useState(true);
   const job = world.jobs.find((j) => j.id === id);
@@ -213,6 +219,15 @@ function FactoryView({
             跟随工单
           </button>
         </div>
+        {onOpenCampus && (
+          <button
+            type="button"
+            className="ui-action ui-quiet ui-small"
+            onClick={onOpenCampus}
+          >
+            返回 3D 园区
+          </button>
+        )}
         <span className="fc-demo">模拟数据</span>
         <button
           className="ui-action ui-primary"
@@ -539,9 +554,13 @@ function FactoryView({
 export function FactoryPage({
   active,
   onOpenKnowledge,
+  onOpenCampus,
+  initialCreate,
 }: {
   active: boolean;
   onOpenKnowledge: () => void;
+  onOpenCampus?: () => void;
+  initialCreate?: boolean;
 }) {
   const [world, dispatch] = useReducer(reduceWorld, undefined, initialWorld);
   const [speed, setSpeed] = useState(1);
@@ -578,6 +597,8 @@ export function FactoryPage({
       autoDemo={autoDemo}
       setAutoDemo={setAutoDemo}
       onOpenKnowledge={onOpenKnowledge}
+      onOpenCampus={onOpenCampus}
+      initialCreate={initialCreate}
     />
   ) : null;
 }

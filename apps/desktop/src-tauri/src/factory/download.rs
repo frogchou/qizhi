@@ -86,7 +86,7 @@ pub(super) fn save_skill_file(
     Ok(true)
 }
 
-fn artifact_response(
+pub(super) fn artifact_response(
     auth: Auth,
     route: &str,
     timeout: Duration,

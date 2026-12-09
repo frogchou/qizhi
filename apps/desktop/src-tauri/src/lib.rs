@@ -138,6 +138,8 @@ pub fn run() {
             factory::factory_download,
             factory::factory_download_transaction_result,
             factory::factory_preview_png,
+            #[cfg(target_os = "macos")]
+            factory::campus_preview::factory_preview_campus_file,
             factory::factory_save_skill_file,
             factory::upload::factory_upload_basket_item,
             factory::upload::factory_pick_uploads,

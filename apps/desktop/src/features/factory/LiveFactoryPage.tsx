@@ -65,12 +65,14 @@ export function LiveFactoryPage({
   endpoint,
   onKnowledge,
   onSettings,
+  onOpenCampus,
   initialTarget,
   onEditAgent,
 }: {
   endpoint: string;
   onKnowledge: () => void;
   onSettings: () => void;
+  onOpenCampus?: () => void;
   initialTarget?: FactoryNavigationTarget;
   onEditAgent?: (agent: Agent) => Promise<void>;
 }) {
@@ -316,6 +318,15 @@ export function LiveFactoryPage({
             跟随工单
           </button>
         </div>
+        {onOpenCampus && (
+          <button
+            type="button"
+            className="ui-action ui-quiet ui-small"
+            onClick={onOpenCampus}
+          >
+            返回 3D 园区
+          </button>
+        )}
         <button
           type="button"
           className="fc-demo live-mode"

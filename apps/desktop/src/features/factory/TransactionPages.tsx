@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 type Page<T> = { items: T[]; next: string | null };
 type Loaded<T> = Page<T> & { initial: string };
@@ -14,7 +14,8 @@ export function useTransactionPages<T>(
   const initial = scope + "/" + (firstCursor ?? "");
   const page = loaded?.initial === initial ? loaded : null;
   const next = page ? page.next : firstCursor;
-  useEffect(() => {
+  // Reset the previous cursor before users can click the new page button.
+  useLayoutEffect(() => {
     setError("");
     setBusy(false);
     setLoaded(null);

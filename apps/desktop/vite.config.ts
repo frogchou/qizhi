@@ -78,6 +78,10 @@ export default defineConfig(({ command }) => {
   return {
     define: {
       "import.meta.env.QIZHI_FACTORY_DEV_ORIGIN": JSON.stringify(origin),
+      __QIZHI_MAC_CAMPUS__: JSON.stringify(
+        process.env.TAURI_ENV_PLATFORM !== "windows" &&
+          process.platform !== "win32",
+      ),
     },
     plugins: [react()],
     test: {
