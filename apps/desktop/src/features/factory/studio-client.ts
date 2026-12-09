@@ -38,6 +38,7 @@ export type StudioDraft = {
   basePackageDigest: string | null;
 };
 export type StudioAgentDetail = StudioAgent & {
+  materialPaths?: string[];
   messages: StudioMessage[];
   draft: StudioDraft;
 };
@@ -55,6 +56,7 @@ export type StudioOperation =
   | "archive"
   | "message"
   | "generate"
+  | "editDraft"
   | "operationDetail"
   | "trial"
   | "trialDetail"
@@ -123,6 +125,10 @@ export function testStudioConnection(input: FactorySettingsInput) {
 
 export function studioRequest<T = unknown>(input: Request): Promise<T> {
   return invoke<T>("assembly_request", { input });
+}
+
+export function exportStudioPackage(agentId: string, digest: string) {
+  return invoke<boolean>("assembly_export_package", { agentId, digest });
 }
 
 export type StudioUpload = { id: string; displayName: string };

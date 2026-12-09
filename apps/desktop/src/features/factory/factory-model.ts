@@ -417,6 +417,7 @@ export type ResponseField = {
   maxItems?: number;
 };
 export type TaskInteraction = {
+  previewArtifactIds?: string[];
   id: string;
   title: string;
   prompt: string;

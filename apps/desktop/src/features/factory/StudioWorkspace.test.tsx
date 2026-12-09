@@ -24,7 +24,7 @@ beforeAll(() => {
 
 it("imports only selected project text, then reads its receipt and source snapshot", async () => {
   const entry = {
-    path: "docs/notes.md",
+    path: "reports/SKILL.md",
     content: "Notes",
     bytes: 5,
     sha256: "b".repeat(64),
@@ -58,7 +58,7 @@ it("imports only selected project text, then reads its receipt and source snapsh
       }}
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: "项目文件" }));
+
   const chooser = await screen.findByLabelText("选择本机项目文件夹");
   expect(invoke).toHaveBeenCalledWith(
     "assembly_request",
@@ -67,18 +67,19 @@ it("imports only selected project text, then reads its receipt and source snapsh
     },
     undefined,
   );
-  const file = new File(["Notes"], "notes.md");
+  const file = new File(["Notes"], "SKILL.md");
   Object.defineProperties(file, {
-    webkitRelativePath: { value: "docs/notes.md" },
+    webkitRelativePath: { value: "reports/SKILL.md" },
     arrayBuffer: {
       value: async () => new TextEncoder().encode("Notes").buffer,
     },
   });
   fireEvent.change(chooser, {
-    target: { files: [file, new File(["private"], ".env")] },
+    target: { files: [file, new File(["cache"], "cache.pyc")] },
   });
   expect(await screen.findByText("已跳过 1 个文件")).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "确认导入项目资料" }));
+  expect(screen.getByText("Skill")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "确认上传" }));
   await waitFor(() =>
     expect(invoke).toHaveBeenCalledWith(
       "assembly_request",
@@ -88,7 +89,7 @@ it("imports only selected project text, then reads its receipt and source snapsh
           id: agentId,
           body: {
             revision: 7,
-            files: [{ path: "docs/notes.md", content: "Notes" }],
+            files: [{ path: "reports/SKILL.md", content: "Notes" }],
           },
         },
       },
@@ -96,7 +97,7 @@ it("imports only selected project text, then reads its receipt and source snapsh
     ),
   );
   expect(
-    await screen.findByRole("button", { name: "docs/notes.md" }),
+    await screen.findByRole("button", { name: "reports/SKILL.md" }),
   ).toBeVisible();
   fireEvent.click(screen.getByText("候选源码（1）"));
   fireEvent.click(screen.getByRole("button", { name: "agent/main.js" }));
@@ -238,9 +239,9 @@ it("creates, edits, configures and archives a studio project", async () => {
     ),
   );
   fireEvent.click(screen.getByRole("tab", { name: "智能体组装" }));
-  fireEvent.click(screen.getByText("项目资料、资源与版本"));
-  await waitFor(() => expect(button("资源与权限")).toBeEnabled());
-  fireEvent.click(button("资源与权限"));
+  expect(screen.getByRole("button", { name: "上传智能体资料" })).toBeVisible();
+  await waitFor(() => expect(button("中台能力")).toBeEnabled());
+  fireEvent.click(button("中台能力"));
   fireEvent.click(
     await screen.findByRole("button", { name: /企业精选 Skill/ }),
   );
@@ -258,6 +259,7 @@ it("creates, edits, configures and archives a studio project", async () => {
     },
     undefined,
   );
+  fireEvent.click(screen.getByText("版本与候选包"));
   fireEvent.click(button("导入候选包"));
   fireEvent.change(screen.getByLabelText("候选 ZIP 文件"), {
     target: {
@@ -268,7 +270,7 @@ it("creates, edits, configures and archives a studio project", async () => {
     target: { value: "a".repeat(64) },
   });
   fireEvent.click(button("核验并导入"));
-  await screen.findByText(/候选包已导入/);
+  await screen.findByText(/已导入智能体包，可以在生成文件中查看和发布/);
   expect(invoke).toHaveBeenCalledWith(
     "assembly_request",
     {
@@ -343,7 +345,7 @@ it("uses only the dedicated connection settings and clears a saved key from the 
   expect(save).toBeDisabled();
 });
 
-it("submits only studio operations for generation, trials and promotion", async () => {
+it("edits a draft, checks progress and publishes the generated package without a trial", async () => {
   const version = {
     version: "1.0.0",
     packageDigest: "a".repeat(64),
@@ -357,7 +359,7 @@ it("submits only studio operations for generation, trials and promotion", async 
     version: "1.0.0",
     versions: [version],
   };
-  let accepted = false;
+  let edited = false;
   let prepared = false;
   const history = [
     {
@@ -391,18 +393,29 @@ it("submits only studio operations for generation, trials and promotion", async 
         case "agentDetail":
           return {
             ...project,
-            revision: prepared ? 2 : 1,
+            revision: edited ? 3 : prepared ? 2 : 1,
             config: {},
             messages: prepared ? history : [],
             draft: {
               state: prepared ? "ready" : "empty",
               canGenerate: prepared,
-              config: prepared ? { description: "摘要整理" } : null,
+              config: prepared
+                ? {
+                    displayName: "Alpha",
+                    description: "摘要整理",
+                    workflow: edited ? "先校对" : "整理",
+                    capability: "report.create",
+                    criteria: ["有摘要"],
+                  }
+                : null,
             },
           };
         case "message":
           prepared = true;
           return { operationId: "msg-1", state: "queued" };
+        case "editDraft":
+          edited = true;
+          return { ...project, revision: 3 };
         case "generate":
           return { operationId: "op-1", state: "queued" };
         case "operationDetail":
@@ -414,48 +427,17 @@ it("submits only studio operations for generation, trials and promotion", async 
             };
           return {
             kind: "generate",
+            progress: [
+              {
+                message: "已核对资源版本",
+                createdAt: "2026-10-10T11:12:13Z",
+                state: "running",
+              },
+            ],
             operationId: "op-1",
             state: "completed",
             packageDigest: version.packageDigest,
           };
-        case "trial":
-          return { trialId: "trial-1", taskId: "task-1", state: "testing" };
-        case "trialDetail":
-          return {
-            trialId: "trial-1",
-            state: accepted ? "accepted" : "awaiting_review",
-            readyForPromotion: accepted,
-            run: {
-              id: "trial-1",
-              state: accepted ? "accepted" : "awaiting_review",
-              packageDigest: version.packageDigest,
-              reviewId: "review-1",
-              acceptanceModel: "package_expectations",
-              assertions: [{ name: "报告格式", passed: true, required: true }],
-              businessReview: {
-                status: "needs_review",
-                criteriaIds: ["summary"],
-              },
-            },
-          };
-        case "task":
-          return {
-            task: {
-              id: "task-1",
-              state: accepted ? "accepted" : "awaiting_review",
-              goal: "总结本周进展",
-            },
-            currentReviewId: "review-1",
-            delivery: {
-              answers: [
-                { nodeKey: "node-1", title: "试跑输出", body: "已创建报告" },
-              ],
-            },
-            artifacts: [{ id: "art-1", fileName: "报告.md" }],
-          };
-        case "accept":
-          accepted = true;
-          return { trialId: "trial-1", state: "accepted" };
         case "release":
           return { status: "pending" };
         case "releaseDetail":
@@ -485,6 +467,33 @@ it("submits only studio operations for generation, trials and promotion", async 
   });
   fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
   await screen.findByText("已整理要点");
+  expect(screen.queryByRole("tab", { name: "智能体测试" })).toBeNull();
+  const edit = await screen.findByRole("button", { name: "编辑草稿" });
+  await waitFor(() => expect(edit).toBeEnabled());
+  fireEvent.click(edit);
+  fireEvent.change(screen.getByLabelText("工作流程"), {
+    target: { value: "先校对" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "保存草稿" }));
+  await screen.findByText("先校对");
+  expect(invoke).toHaveBeenCalledWith(
+    "assembly_request",
+    {
+      input: {
+        operation: "editDraft",
+        id: "alpha",
+        body: {
+          revision: 2,
+          displayName: "Alpha",
+          description: "摘要整理",
+          workflow: "先校对",
+          capability: "report.create",
+          criteria: ["有摘要"],
+        },
+      },
+    },
+    undefined,
+  );
   const generate = await screen.findByRole("button", {
     name: "确认草稿并生成",
   });
@@ -496,86 +505,50 @@ it("submits only studio operations for generation, trials and promotion", async 
       input: {
         operation: "generate",
         id: "alpha",
-        body: { revision: 2, requestId: expect.any(String) },
+        body: { revision: 3, requestId: expect.any(String) },
       },
     },
     undefined,
   );
-  fireEvent.click(await screen.findByRole("button", { name: "测试生成版本" }));
-  fireEvent.change(screen.getByLabelText("测试需求"), {
-    target: { value: "总结本周进展" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "上传本地附件" }));
-  await screen.findByText(/本周进展.md/);
-  fireEvent.click(screen.getByRole("button", { name: "启动试跑" }));
-  await screen.findByText("已提交试跑。");
-  expect(invoke).toHaveBeenCalledWith(
-    "assembly_request",
-    {
-      input: {
-        operation: "trial",
-        id: "alpha",
-        body: {
-          packageDigest: version.packageDigest,
-          goal: "总结本周进展",
-          trialMode: "standalone",
-          inputIds: ["file-1"],
-          requestId: expect.any(String),
-        },
-      },
-    },
-    undefined,
-  );
-  fireEvent.click(screen.getByRole("button", { name: "查看试跑结果" }));
-  await screen.findByText(/已创建报告/);
+  fireEvent.click(await screen.findByText(/生成进度/));
+  expect(await screen.findByText("已核对资源版本")).toBeVisible();
+  const draft = screen.getByRole("region", { name: "装配草稿" });
+  const progress = screen.getByText(/生成进度/).closest("details")!;
+  const files = screen.getByRole("region", { name: "生成文件" });
   expect(
-    screen.getByRole("button", { name: "提交工厂发布审核" }),
-  ).toBeEnabled();
-  fireEvent.click(screen.getByRole("button", { name: "下载 报告.md" }));
+    draft.compareDocumentPosition(progress) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    progress.compareDocumentPosition(files) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "展开草稿" }));
+  expect(screen.getByText("先校对")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "收起草稿" }));
+  expect(screen.getByText("先校对")).not.toBeVisible();
+  expect(screen.queryByText("等待装配服务接收请求")).toBeNull();
+  expect(screen.getByText(/生成完成，可以查看文件/)).toBeVisible();
+  const publish = await screen.findByRole("button", { name: "发布到中台" });
+  await waitFor(() => expect(publish).toBeEnabled());
+  fireEvent.click(publish);
   await waitFor(() =>
     expect(invoke).toHaveBeenCalledWith(
-      "assembly_download",
-      { trialId: "trial-1", artifactId: "art-1", fileName: "报告.md" },
+      "assembly_request",
+      {
+        input: {
+          operation: "release",
+          id: "alpha",
+          body: {
+            packageDigest: version.packageDigest,
+            submissionMode: "manual_review",
+          },
+        },
+      },
       undefined,
     ),
   );
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: "认可试跑结果" })).toBeEnabled(),
-  );
-  fireEvent.click(screen.getByRole("button", { name: "认可试跑结果" }));
-  await screen.findByText("已认可试跑结果。");
-  fireEvent.click(screen.getByRole("button", { name: "提交工厂发布审核" }));
-  await screen.findByText("已提交工厂发布审核。");
-  expect(invoke).toHaveBeenCalledWith(
-    "assembly_request",
-    {
-      input: {
-        operation: "release",
-        id: "alpha",
-        body: { trialId: "trial-1" },
-      },
-    },
-    undefined,
-  );
-  fireEvent.click(screen.getByRole("button", { name: "刷新发布状态" }));
-  await screen.findByText(/online/);
-  fireEvent.click(screen.getByRole("button", { name: "改为人工提审" }));
-  await screen.findByText("已提交工厂发布审核。");
-  expect(invoke).toHaveBeenCalledWith(
-    "assembly_request",
-    {
-      input: {
-        operation: "release",
-        id: "alpha",
-        body: {
-          packageDigest: version.packageDigest,
-          submissionMode: "manual_review",
-          trialId: "trial-1",
-        },
-      },
-    },
-    undefined,
-  );
+  expect(
+    invoke.mock.calls.some(([, a]) => a?.input.operation === "trial"),
+  ).toBe(false);
 });
 
 it("replays an uncertain message and refreshes its revision and request ID after a native HTTP 409", async () => {
@@ -728,13 +701,13 @@ it("uses the explicitly reselected latest candidate for both preview and the nex
   );
   fireEvent.click(await screen.findByRole("button", { name: "继续装配" }));
   await screen.findByRole("button", { name: "确认草稿并生成" });
-  fireEvent.click(screen.getByText("项目资料、资源与版本"));
+  fireEvent.click(screen.getByText("版本与候选包"));
   const select = screen.getByLabelText(/生成基于的候选版本/);
   expect(select).toHaveValue(a);
   fireEvent.change(select, { target: { value: "" } });
   expect(screen.getByRole("button", { name: "确认草稿并生成" })).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "项目文件" }));
-  await screen.findByRole("button", { name: "收起项目文件" });
+  fireEvent.click(screen.getByRole("button", { name: "上传智能体资料" }));
+  await screen.findByLabelText("选择本机项目文件夹");
   expect(invoke).toHaveBeenCalledWith(
     "assembly_request",
     { input: { operation: "workspace", id: "choice", basePackageDigest: b } },

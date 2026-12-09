@@ -18,6 +18,13 @@ import {
   type StudioCatalog,
 } from "./studio-resources";
 
+const purpose: Record<ResourceKey, string> = {
+  skills: "复用中台已发布的专业工作方法",
+  mcpTools: "连接业务系统，查询数据或执行操作",
+  datasetIds: "指定执行工单时可检索的资料库",
+  capabilities: "调用中台已提供的业务服务",
+};
+
 type Props = {
   agent: StudioAgent;
   draft?: StudioDraft;
@@ -109,7 +116,10 @@ export function StudioResourceCatalog({
           aria-expanded={open}
           onClick={() => setExpanded(expanded === key ? undefined : key)}
         >
-          <strong>{group.label}</strong>
+          <span className="studio-group-purpose">
+            <strong>{group.label}</strong>
+            <small>{purpose[key]}</small>
+          </span>
           <span>
             {options.length} 项 ·{" "}
             {selected.length ? "已选 " + selected.length : "未选用"}

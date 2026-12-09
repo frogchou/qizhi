@@ -15,6 +15,7 @@ type Result = {
   operationId: string;
   kind: "message" | "generate";
   state: "completed";
+  progress?: {createdAt:string;message:string;state:string}[];
   packageDigest?: string;
 };
 type TestWindow = Window & {
@@ -50,7 +51,7 @@ function project(
   };
 }
 
-export async function installIndependentStudio(page: Page) {
+export async function installIndependentStudio(page: Page, withConflict = false) {
   const quote = project(
     "quote-desk",
     "报价核对助手",
@@ -82,6 +83,7 @@ export async function installIndependentStudio(page: Page) {
       },
     ],
   );
+  if(withConflict) waiting.versions.unshift({version:"1.0.0",packageDigest:"7".repeat(64),state:"candidate"});
   const projects = new Map(
     [quote, waiting, online].map((item) => [item.agentId, item]),
   );
@@ -122,6 +124,7 @@ export async function installIndependentStudio(page: Page) {
       },
     },
   };
+  const materials = new Map<string, { path: string; content: string }[]>();
   const operations = new Map<string, Result>();
   const calls: Command[] = [];
   let reads = 0,
@@ -224,6 +227,7 @@ export async function installIndependentStudio(page: Page) {
       accepted = true;
       return { state: "accepted", readyForPromotion: true };
     }
+    if(operation==="releaseDetail")return {status:"ready",packageDigest:"2".repeat(64)};
     if (operation === "release") {
       calls.push(command);
       if (body.submissionMode === "manual_review") {
@@ -255,6 +259,26 @@ export async function installIndependentStudio(page: Page) {
     if (!item) throw Error("找不到装配项目");
     if (operation === "agentDetail") return item;
     if (operation === "archive") return { archived: projects.delete(id) };
+    if (operation === "workspace" || operation === "importWorkspace") {
+      if (operation === "importWorkspace") {
+        if (body.revision !== item.revision) throw Error("资料已更新");
+        const files = body.files as { path: string; content: string }[];
+        materials.set(id, files);
+        item.materialPaths = files.map((file) => file.path);
+        item.revision++;
+      }
+      return {
+        agentId: id,
+        revision: item.revision,
+        sourceFiles: [],
+        skipped: [],
+        files: (materials.get(id) ?? []).map((file) => ({
+          ...file,
+          bytes: Buffer.byteLength(file.content),
+          sha256: "b".repeat(64),
+        })),
+      };
+    }
     if (body.revision !== item.revision) throw Error("项目版本已更新");
     if (operation === "update") {
       if (typeof body.displayName === "string")
@@ -280,6 +304,7 @@ export async function installIndependentStudio(page: Page) {
       item.revision += 1;
       return item;
     }
+    if(operation==="editDraft"){item.draft.config={...item.draft.config,...body};item.revision++;return item;}
     if (operation !== "message" && operation !== "generate")
       throw Error("未预期的装配操作 " + operation);
     if (typeof body.requestId !== "string" || !body.requestId)
@@ -311,7 +336,7 @@ export async function installIndependentStudio(page: Page) {
           ? null
           : {
               displayName: item.displayName,
-              description: "按币种比较有效报价",
+              capability:"report.compare",description: "按币种比较有效报价",
               workflow: "分组比较报价，优先采用最近生效的价格。",
               criteria: ["列明币种、生效日和报价差额"],
               skills: item.resourceOverrides?.skills ?? ["work-note@2"],
@@ -320,7 +345,8 @@ export async function installIndependentStudio(page: Page) {
       };
     } else {
       if (!item.draft.canGenerate) throw Error("草稿尚未可生成");
-      result.packageDigest = "4".repeat(64);
+      result.progress=[{createdAt:new Date().toISOString(),message:"已核对所选资源",state:"running"}];
+      result.packageDigest = (item.versions.length ? "5" : "4").repeat(64);
       item.versions.unshift({
         version: item.version,
         packageDigest: result.packageDigest,
@@ -339,6 +365,7 @@ export async function installIndependentStudio(page: Page) {
       window.factoryLiveFixture.studioConnected = true;
       const previous = browser.__TAURI_INTERNALS__.invoke;
       browser.__TAURI_INTERNALS__.invoke = (name, args) => {
+        if(name==="assembly_export_package")return Promise.resolve(true);
         if (name === "assembly_request" && args?.input)
           return browser.independentStudioRequest(args.input);
         return previous(name, args);

@@ -1,21 +1,24 @@
 import { type KeyboardEvent } from "react";
 
-const tabs = [
+const allTabs = [
   ["manage", "智能体管理"],
   ["assemble", "智能体组装"],
   ["test", "智能体测试"],
 ] as const;
-export type StudioTab = (typeof tabs)[number][0];
+export type StudioTab = (typeof allTabs)[number][0];
 
 export function AssemblyNavigation({
   id,
   tab,
   onSelect,
+  includeTests = true,
 }: {
+  includeTests?: boolean;
   id: string;
   tab: StudioTab;
   onSelect: (tab: StudioTab) => void;
 }) {
+  const tabs = includeTests ? allTabs : allTabs.slice(0, 2);
   function onKey(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     let next: number;
     switch (event.key) {

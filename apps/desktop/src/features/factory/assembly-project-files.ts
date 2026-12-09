@@ -116,7 +116,7 @@ const textName =
 const safeDotfile =
   /^(?:\.gitignore|\.gitattributes|\.editorconfig|\.dockerignore|\.env(?:\.[^.]+)*\.(?:example|sample|template|dist))$/i;
 
-function skipByName(path: string, file: File) {
+function skipByName(path: string, file: File, studio = false) {
   const parts = path.split("/");
   if (!validProjectPath(path)) return "相对路径无效或层级过深";
   const dirs = parts.slice(0, -1).map((part) => part.toLowerCase());
@@ -142,10 +142,16 @@ function skipByName(path: string, file: File) {
   )
     return "隐藏目录或凭据目录";
   if (
-    ((name.startsWith(".") || /\.env(?:\.|$)/i.test(name)) &&
+    !(
+      studio &&
+      /^(?:\.env(?:\.[\w-]+)*|[^.][^/]*\.(?:json|ya?ml|ini|conf|cfg|env|toml|properties|txt))$/i.test(
+        name,
+      )
+    ) &&
+    (((name.startsWith(".") || /\.env(?:\.|$)/i.test(name)) &&
       !safeDotfile.test(name)) ||
-    privateFile.test(name) ||
-    privateName.test(name)
+      privateFile.test(name) ||
+      privateName.test(name))
   )
     return "隐藏文件或可能含有凭据";
   if (file.size > maxFileBytes) return "单个文件超过 64 KiB";
@@ -222,10 +228,12 @@ function containsCredentials(content: string, name: string) {
 }
 
 // Inspect only selected text files. A folder picker exposes a relative path without revealing
-// the path to the user's home, and binary/credential/dependency names are excluded before reads.
+// the path to the user’s home. Only standalone assembly opts into config and ZIP imports.
+export type ArchiveEntry = SkippedFile | { path: string; content: string };
 export async function prepareProjectFiles(
   selection: File[],
   existing: ProjectFile[],
+  studio?: { unzip: (file: File) => Promise<ArchiveEntry[]> },
 ) {
   const files: { path: string; content: string }[] = [];
   const skipped: SkippedFile[] = [];
@@ -235,12 +243,38 @@ export async function prepareProjectFiles(
       .map((file) => [file.path.slice("inputs/".length), file.bytes]),
   );
   let newBytes = 0;
-  for (const file of selection) {
-    const path = file.webkitRelativePath || file.name;
-    let reason = skipByName(path, file);
+  async function* entries() {
+    for (const file of selection) {
+      const path = file.webkitRelativePath || file.name;
+      if (!studio || !/\.zip$/i.test(path)) {
+        yield { path, file, decoded: undefined };
+        continue;
+      }
+      if (file.size > 16 * 1024 * 1024)
+        throw Error("ZIP 压缩包不能超过 16 MiB");
+      const prefix = path.slice(0, path.lastIndexOf("/") + 1);
+      for (const item of await studio.unzip(file)) {
+        const name = prefix + item.path;
+        if ("reason" in item) {
+          skipped.push({ path: name, reason: item.reason });
+          continue;
+        }
+        yield {
+          path: name,
+          file: new File([item.content], name.split("/").pop()!),
+          decoded: item.content,
+        };
+      }
+    }
+  }
+  for await (const { path, file, decoded } of entries()) {
+    let reason = skipByName(path, file, !!studio);
+    if (studio && !reason && files.some((f) => f.path === path))
+      throw Error("资料中有同名文件，请分开上传：" + path);
     if (!reason) {
       try {
         const known =
+          (!!studio && /^\.env\./i.test(file.name)) ||
           textExtension.test(file.name) ||
           textName.test(file.name) ||
           safeDotfile.test(file.name) ||
@@ -252,13 +286,16 @@ export async function prepareProjectFiles(
           (await file.slice(0, 2).text()) === "#!";
         if (!known && !script) reason = "未识别的文件类型";
         else {
-          const buffer = await file.arrayBuffer();
+          const buffer =
+            decoded === undefined
+              ? await file.arrayBuffer()
+              : new TextEncoder().encode(decoded);
           const content = new TextDecoder("utf-8", {
             fatal: true,
             ignoreBOM: true,
           }).decode(buffer);
           if (hasControls(content, true)) reason = "包含二进制内容";
-          else if (containsCredentials(content, file.name))
+          else if (!studio && containsCredentials(content, file.name))
             reason = "内容可能包含密钥或凭据";
           else {
             files.push({ path, content });

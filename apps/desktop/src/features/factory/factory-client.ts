@@ -518,7 +518,62 @@ export const factoryApi = {
     const bytes = Array.isArray(payload)
       ? Uint8Array.from(payload).buffer
       : payload;
+    if (bytes.byteLength > previewByteLimit) throw new Error(previewTooLarge);
     const header = new DataView(bytes);
+    const raster = (type: string, w: number, h: number) => {
+      if (!w || !h || w * h > 40_000_000) throw new Error(previewTooLarge);
+      return new Blob([bytes], { type });
+    };
+    if (
+      bytes.byteLength >= 30 &&
+      header.getUint32(0) === 0x52494646 &&
+      header.getUint32(8) === 0x57454250
+    ) {
+      const chunk = header.getUint32(12);
+      if (chunk === 0x56503858)
+        return raster(
+          "image/webp",
+          1 + (header.getUint32(24, true) & 0xffffff),
+          1 + (header.getUint16(27, true) + header.getUint8(29) * 65536),
+        );
+      if (chunk === 0x5650384c && header.getUint8(20) === 47) {
+        const size = header.getUint32(21, true);
+        return raster(
+          "image/webp",
+          1 + (size & 16383),
+          1 + ((size >>> 14) & 16383),
+        );
+      }
+      if (chunk === 0x56503820)
+        return raster(
+          "image/webp",
+          header.getUint16(26, true) & 16383,
+          header.getUint16(28, true) & 16383,
+        );
+    }
+    if (bytes.byteLength >= 11 && header.getUint16(0) === 0xffd8) {
+      for (
+        let i = 2;
+        i + 9 <= bytes.byteLength && header.getUint8(i) === 255;
+      ) {
+        const marker = header.getUint8(i + 1),
+          size = header.getUint16(i + 2);
+        if (size < 2 || marker === 0xda || i + 2 + size > bytes.byteLength)
+          break;
+        if (
+          [
+            0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd,
+            0xce, 0xcf,
+          ].includes(marker)
+        )
+          return raster(
+            "image/jpeg",
+            header.getUint16(i + 7),
+            header.getUint16(i + 5),
+          );
+        i += size + 2;
+      }
+    }
     if (
       bytes.byteLength < 33 ||
       header.getUint32(0) !== 0x89504e47 ||
@@ -526,7 +581,9 @@ export const factoryApi = {
       header.getUint32(8) !== 13 ||
       header.getUint32(12) !== 0x49484452
     )
-      throw new Error("归档内容不是有效的 PNG 图片，可下载原文件核对。");
+      throw new Error(
+        "归档内容不是有效的 PNG、JPEG 或 WebP 图片，可下载原文件核对。",
+      );
     const width = header.getUint32(16),
       height = header.getUint32(20);
     if (

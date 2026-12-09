@@ -48,7 +48,7 @@ it("limits each Skill and MCP category to sixteen and allows replacing a selecte
         refresh={async () => {}}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "资源与权限" }));
+    fireEvent.click(screen.getByRole("button", { name: "中台能力" }));
     for (const group of [/企业精选 Skill/, /MCP 工具/]) {
       fireEvent.click(await screen.findByRole("button", { name: group }));
       expect(screen.getByRole("checkbox", { name: /资源 16/ })).toBeDisabled();
@@ -132,7 +132,7 @@ it("searches identifiers, descriptions and labels across environments and saves 
       refresh: async () => {},
     };
     const page = render(<StudioProjectTools {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "资源与权限" }));
+    fireEvent.click(screen.getByRole("button", { name: "中台能力" }));
     const search = await screen.findByRole("searchbox", {
       name: "搜索中台资源",
     });
@@ -168,7 +168,7 @@ it("searches identifiers, descriptions and labels across environments and saves 
         }}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "资源与权限" }));
+    fireEvent.click(screen.getByRole("button", { name: "中台能力" }));
     fireEvent.change(
       await screen.findByRole("searchbox", { name: "搜索中台资源" }),
       { target: { value: "汇率" } },
@@ -240,7 +240,7 @@ it("can explicitly revoke a category or restore automatic suggestions without ch
         agent={{ ...project, resourceOverrides: {} }}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "资源与权限" }));
+    fireEvent.click(screen.getByRole("button", { name: "中台能力" }));
     fireEvent.click(await screen.findByRole("button", { name: /MCP 工具/ }));
     fireEvent.click(screen.getByRole("button", { name: "明确不使用此类资源" }));
     fireEvent.click(screen.getByRole("button", { name: "保存资源选择" }));
@@ -262,7 +262,7 @@ it("can explicitly revoke a category or restore automatic suggestions without ch
         agent={{ ...project, resourceOverrides: { mcpTools: [] } }}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "资源与权限" }));
+    fireEvent.click(screen.getByRole("button", { name: "中台能力" }));
     fireEvent.click(await screen.findByRole("button", { name: /MCP 工具/ }));
     fireEvent.click(screen.getByRole("button", { name: "恢复助手建议" }));
     fireEvent.click(screen.getByRole("button", { name: "保存资源选择" }));

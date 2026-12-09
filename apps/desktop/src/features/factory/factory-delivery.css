@@ -3,6 +3,25 @@
   min-width: 0;
   max-width: 100%;
 }
+.fc-live .live-question-files {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin-block: 12px;
+  padding: 12px;
+  background: var(--surface, #fff);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.fc-live .live-question-files .live-delivery-file {
+  min-width: 0;
+  margin: 0;
+}
+.fc-live .live-question-files button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .fc-live .live-delivery-heading {
   display: flex;
   align-items: center;

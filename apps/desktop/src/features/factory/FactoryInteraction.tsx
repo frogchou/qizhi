@@ -8,16 +8,19 @@ import { ReadNotice, useAction } from "./FactoryControls";
 import { useFactoryRead } from "./factory-feed";
 import { factoryApi } from "./factory-client";
 import { InteractionFields, interactionResponse } from "./InteractionFields";
-import type { TaskInteraction } from "./factory-model";
+import { DeliveryFiles } from "./FactoryDelivery";
+import type { TaskDetail, TaskInteraction } from "./factory-model";
 
 export function FactoryInteraction({
   taskId,
   question,
+  artifacts = [],
   stale,
   onChange,
 }: {
   taskId: string;
   question: TaskInteraction;
+  artifacts?: TaskDetail["artifacts"];
   stale: boolean;
   onChange: () => void;
 }) {
@@ -33,6 +36,7 @@ export function FactoryInteraction({
   const attachments = useFactoryAttachments(),
     request = useRequestId(),
     action = useAction(onChange);
+  const fileAction = useAction();
   const busy = stale || submitted || action.busy || attachments.busy;
   return (
     <form
@@ -55,6 +59,23 @@ export function FactoryInteraction({
     >
       <h3>{question.title}</h3>
       <p>{question.prompt}</p>
+      {artifacts.length > 0 && (
+        <section className="live-question-files" aria-label="本轮待确认文件">
+          <strong>待确认文件 · {artifacts.length}</strong>
+          <DeliveryFiles
+            taskId={taskId}
+            artifacts={artifacts}
+            busy={fileAction.busy}
+            onDownload={(file) => {
+              void fileAction.run(async () =>
+                (await factoryApi.download(taskId, file.id, file.fileName))
+                  ? "已保存 " + file.fileName
+                  : "已取消保存",
+              );
+            }}
+          />
+        </section>
+      )}
       <ReadNotice read={read} />
       {schema && (
         <InteractionFields

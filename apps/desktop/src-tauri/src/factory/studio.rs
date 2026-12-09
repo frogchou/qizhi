@@ -9,6 +9,42 @@ const CONNECTION: &str = "请检查装配平台地址、专用密钥和本机凭
 const INVALID: &str = "装配平台请求参数无效。";
 const WIRE: &str = "装配平台返回了无法识别的数据。";
 
+// Only display known release errors with validated version numbers.
+fn release_conflict(message: &str) -> bool {
+    if matches!(
+        message,
+        "该版本已退役或绑定其他快照。"
+            | "智能体已删除或正在退役，无法接收外部发布。"
+            | "已安装的文件与此版本的封存摘要不符。"
+            | "该标识属于已安装的智能体，请从对应的已安装版本发起升级。"
+            | "生产实例与测试包的运行环境不兼容。"
+            | "当前版本已达到可发布的最高版本号。"
+            | "目标安装目录含有不同的封存内容。"
+    ) {
+        return true;
+    }
+    [
+        "工厂已登记该版本的其他生成包，不能覆盖。请升级版本并重新生成后提审，建议使用 ",
+        "该版本已退役，不能重复使用。请升级版本并重新生成后提审，建议使用 ",
+        "目标版本必须高于该智能体的所有历史和待登记版本，建议使用 ",
+    ]
+    .iter()
+    .any(|prefix| {
+        let Some(tag) = message
+            .strip_prefix(*prefix)
+            .and_then(|s| s.strip_suffix('。'))
+        else {
+            return false;
+        };
+        tag.split('.').count() == 3
+            && tag.split('.').all(|v| {
+                (1..=9).contains(&v.len())
+                    && v.bytes().all(|b| b.is_ascii_digit())
+                    && (v == "0" || !v.starts_with('0'))
+            })
+    })
+}
+
 fn resource_conflict(message: &str) -> bool {
     let plain_id = |id: &str| {
         id.len() <= 160
@@ -74,6 +110,7 @@ pub enum Operation {
     Archive,
     Message,
     Generate,
+    EditDraft,
     ImportCandidate,
     Workspace,
     CandidateFiles,
@@ -153,6 +190,7 @@ impl StudioRequest {
             (Operation::Update, id, "") => (Method::PATCH, format!("{agents}/{id}")),
             (Operation::Archive, id, "") => (Method::DELETE, format!("{agents}/{id}")),
             (Operation::Message, id, "") => (Method::POST, format!("{agents}/{id}/messages")),
+            (Operation::EditDraft, id, "") => (Method::PATCH, format!("{agents}/{id}/draft")),
             (Operation::Generate, id, "") => (Method::POST, format!("{agents}/{id}/generate")),
             (Operation::Workspace, id, "") => (
                 Method::GET,
@@ -240,9 +278,12 @@ async fn request(
             && let Ok(body) = bounded_json(&mut response, 4096).await
             && let Some(reason) = body.get("message").and_then(Value::as_str)
             && (resource_conflict(reason)
+                || release_conflict(reason)
                 || matches!(
                     reason,
-                    "试跑尚未完成。"
+                    "草稿已更新或尚未就绪，请刷新并核对草稿"
+                        | "请等待当前装配操作完成"
+                        | "试跑尚未完成。"
                         | "验收轮次已变化，请刷新测试记录后重试。"
                         | "试跑记录与所选候选快照不匹配。"
                         | "仍有必需的自动测试未通过。"
@@ -314,6 +355,29 @@ pub async fn assembly_request(
 }
 
 #[tauri::command]
+pub async fn assembly_export_package(
+    app: tauri::AppHandle,
+    state: State<'_, FactoryBridge>,
+    agent_id: String,
+    digest: String,
+) -> Result<bool, String> {
+    if !route::valid_id(&agent_id)
+        || digest.len() != 64
+        || !digest.bytes().all(|c| c.is_ascii_hexdigit())
+    {
+        return Err(INVALID.into());
+    }
+    let path = format!("/v1/assembly/agents/{agent_id}/candidates/{digest}/archive");
+    let file_name = format!("{agent_id}-{}.zip", &digest[..12]);
+    let auth = state.assembly.for_live().map_err(|_| CONNECTION)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        super::download::download(app, auth, path, file_name)
+    })
+    .await
+    .map_err(|_| "下载中断，请重试。".to_owned())?
+}
+
+#[tauri::command]
 pub async fn assembly_download(
     app: tauri::AppHandle,
     state: State<'_, FactoryBridge>,
@@ -351,6 +415,10 @@ mod tests {
                 .target()
         };
         let digest = "c".repeat(64);
+        assert_eq!(
+            parse(json!({"operation":"editDraft","id":"reporter","body":{}})).unwrap(),
+            (Method::PATCH, "/v1/assembly/agents/reporter/draft".into())
+        );
         assert_eq!(parse(json!({"operation":"candidateFile","id":"reporter","basePackageDigest":digest,"fileIndex":2,"page":1})).unwrap(),
                    (Method::GET,format!("/v1/assembly/agents/reporter/candidates/{digest}/files/2/pages/1")));
         assert!(
@@ -436,6 +504,14 @@ mod tests {
         )));
         let generic = "装配版本或试跑状态与该操作冲突，请刷新后检查。（HTTP 409）";
         let cases = [
+            (
+                "工厂已登记该版本的其他生成包，不能覆盖。请升级版本并重新生成后提审，建议使用 1.0.1。",
+                "工厂已登记该版本的其他生成包，不能覆盖。请升级版本并重新生成后提审，建议使用 1.0.1。（HTTP 409）",
+            ),
+            (
+                "工厂已登记该版本的其他生成包，不能覆盖。请升级版本并重新生成后提审，建议使用 1.0.1。\nprivate",
+                generic,
+            ),
             (
                 "找不到匹配登记摘要的资源版本：skill/editorial@1.0.0",
                 "找不到匹配登记摘要的资源版本：skill/editorial@1.0.0（HTTP 409）",

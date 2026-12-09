@@ -1,18 +1,20 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ControlIcon } from "../../components/ControlIcon";
 import { AssemblyBrief } from "./AssemblyBrief";
 import { factoryErrorMessage } from "./factory-client";
 import { stateName } from "./factory-model";
-import { StudioProjectFiles } from "./StudioProjectFiles";
+import { StudioDraftEditor } from "./StudioDraftEditor";
 import { StudioCandidateFiles } from "./StudioCandidateFiles";
-import { StudioProjectTools } from "./StudioProjectTools";
+import {
+  StudioProjectTools,
+  StudioCandidateImport,
+} from "./StudioProjectTools";
 import { StudioDraftResources } from "./StudioDraftResources";
 import {
   studioRequest,
   type StudioAgent,
   type StudioAgentDetail,
   type StudioDraft,
-  type StudioVersion,
 } from "./studio-client";
 
 type Operation = {
@@ -21,15 +23,17 @@ type Operation = {
   state: "queued" | "running" | "completed" | "failed";
   message?: string;
   packageDigest?: string;
+  progress?: { state: string; message: string; createdAt: string }[];
 };
 type Props = {
   initialMessage?: string;
+  initialBaseDigest?: string;
   agent?: StudioAgent;
   busy: boolean;
   act: (run: () => Promise<void>, message: string) => Promise<void>;
   refresh: () => Promise<void>;
   onCreated: (agent: StudioAgent) => void;
-  onTest: (version: StudioVersion) => void;
+  onUpgrade: (digest: string, version: string) => void;
 };
 
 async function readProject(id: string) {
@@ -74,13 +78,13 @@ function DraftPreview({ draft }: { draft?: StudioDraft }) {
           {(
             [
               ["displayName", "名称"],
+              ["capability", "能力标识"],
               ["description", "职责"],
               ["workflow", "工作流程"],
-              ["capability", "能力标识"],
             ] as const
           ).map(([key, label]) =>
             typeof config[key] === "string" && config[key].trim() ? (
-              <div key={key}>
+              <div key={key} data-field={key}>
                 <dt>{label}</dt>
                 <dd>{config[key]}</dd>
               </div>
@@ -113,12 +117,13 @@ function DraftPreview({ draft }: { draft?: StudioDraft }) {
 
 export function StudioConversation({
   initialMessage,
+  initialBaseDigest,
   agent,
   busy,
   act,
   refresh,
   onCreated,
-  onTest,
+  onUpgrade,
 }: Props) {
   const agentId = agent?.agentId;
   const [detail, setDetail] = useState<StudioAgentDetail>();
@@ -126,7 +131,11 @@ export function StudioConversation({
   const [retryNeedsRead, setRetryNeedsRead] = useState(false);
   const [revisionRead, setRevisionRead] = useState(0);
   const [reply, setReply] = useState(initialMessage ?? "");
-  const [baseChoice, setBaseChoice] = useState<string>();
+  const [pendingFiles, setPendingFiles] =
+    useState<import("./StudioProjectFiles").PendingUpload>();
+  const [baseChoice, setBaseChoice] = useState<string | undefined>(
+    initialBaseDigest,
+  );
   const [requested, setRequested] = useState<Operation & { version: string }>();
   const [observed, setObserved] = useState<Operation>();
   const [pollError, setPollError] = useState("");
@@ -164,14 +173,28 @@ export function StudioConversation({
     current &&
     detail.draft.canGenerate &&
     sameBase &&
+    !pendingFiles &&
     !busy &&
     !pollError &&
     !pending &&
     !reply.trim()
   );
-  const candidate = (detail?.versions ?? agent?.versions)?.find(
-    (v) => v.packageDigest === operation?.packageDigest,
-  );
+  const draftBodyId = useId();
+  const [folded, setFolded] = useState(false);
+  const progressRef = useRef<HTMLDetailsElement>(null);
+  const generationId =
+    localOperation?.kind === "generate"
+      ? localOperation.operationId
+      : undefined;
+  useEffect(() => {
+    if (generationId)
+      progressRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [generationId]);
+  const [editing, setEditing] = useState<StudioAgentDetail>();
+  const versions =
+    detail && agent && detail.revision > agent.revision
+      ? detail.versions
+      : (agent?.versions ?? []);
 
   useEffect(() => {
     if (!agentId) return;
@@ -273,6 +296,10 @@ export function StudioConversation({
         onCreated(project);
       }
       if (!project) throw Error("请先重新读取当前装配对话。");
+      if (command === "message" && pendingFiles) {
+        project = { ...project, revision: await pendingFiles.upload() };
+        retry.current = undefined;
+      }
       const signature = JSON.stringify([
         project.agentId,
         command,
@@ -316,6 +343,7 @@ export function StudioConversation({
       }
       if (!operation?.operationId) throw Error("装配平台未返回操作编号。");
       retry.current = undefined;
+      setFolded(command === "generate");
       setRequested({ ...operation, kind: command, version: project.version });
       setRevisionRead((n) => n + 1);
       if (command === "message") setReply("");
@@ -345,17 +373,72 @@ export function StudioConversation({
         }
         onReply={setReply}
         onSubmit={() => enqueue("message")}
-        submitLabel="发送消息"
+        submitLabel={pendingFiles ? "上传资料并发送" : "发送消息"}
       />
       <div className="studio-configuration">
+        {agent ? (
+          <fieldset className="platform-fields" disabled={busy || pending}>
+            <StudioProjectTools
+              agent={agent}
+              draft={detail?.draft}
+              materialPaths={detail?.materialPaths}
+              onPendingFiles={setPendingFiles}
+              basePackageDigest={baseDigest || undefined}
+              act={act}
+              refresh={refresh}
+            />
+          </fieldset>
+        ) : (
+          <p className="studio-project-hint">
+            发送首条消息创建项目后，即可选择中台能力、上传智能体资料。
+          </p>
+        )}
+        {editing && (
+          <StudioDraftEditor
+            project={editing}
+            onClose={() => setEditing(undefined)}
+            onSaved={() => {
+              setEditing(undefined);
+              setFolded(false);
+              setRevisionRead((n) => n + 1);
+              void act(refresh, "草稿已保存，请重新生成以应用修改。");
+            }}
+          />
+        )}
         <section
           className="studio-card studio-platform-plan"
           aria-label="装配草稿"
         >
           <header className="studio-card-title">
-            <ControlIcon name="layers" size={19} />
-            <h2>装配草稿</h2>
+            <h2>
+              {detail?.draft.config ? (
+                <button
+                  type="button"
+                  aria-label={folded ? "展开草稿" : "收起草稿"}
+                  className="studio-fold-draft"
+                  aria-expanded={!folded}
+                  aria-controls={draftBodyId}
+                  onClick={() => setFolded((v) => !v)}
+                >
+                  <ControlIcon name="layers" size={19} />
+                  装配草稿
+                  <ControlIcon name="chevron" size={16} />
+                </button>
+              ) : (
+                "装配草稿"
+              )}
+            </h2>
             <div className="studio-plan-actions">
+              {detail?.draft.canGenerate && (
+                <button
+                  type="button"
+                  className="ui-action"
+                  disabled={!current || busy || pending}
+                  onClick={() => setEditing(detail)}
+                >
+                  编辑草稿
+                </button>
+              )}
               {detail?.draft.canGenerate && (
                 <button
                   type="button"
@@ -366,31 +449,37 @@ export function StudioConversation({
                   确认草稿并生成
                 </button>
               )}
-              {candidate && operation?.state === "completed" && (
-                <button
-                  type="button"
-                  className="ui-action"
-                  onClick={() => onTest(candidate)}
-                >
-                  测试生成版本
-                </button>
-              )}
             </div>
           </header>
-          <DraftPreview draft={detail?.draft} />
-          {detail?.draft.config && (
-            <StudioDraftResources draft={detail.draft} agent={detail} />
-          )}
-          {!sameBase && <p>已切换基线版本，请向装配助手发送本次修改要求。</p>}
-          {operation?.kind === "generate" && (
+          {pendingFiles && (
             <p role="status">
-              生成进度 {stateName(operation.state)}
-              {operation.state !== "failed" && operation.message
-                ? " · " + operation.message
-                : ""}
+              发送消息将一并上传所选资料。直接生成前请先确认上传或取消选择。
             </p>
           )}
-          {operation?.state === "failed" && (
+          {folded && detail?.draft.config && (
+            <div className="studio-fold-summary">
+              {detail.displayName} · v{detail.version}
+            </div>
+          )}
+          <div id={draftBodyId} hidden={folded && !!detail?.draft.config}>
+            {!!detail?.materialPaths?.length && (
+              <div className="studio-material-summary">
+                <ControlIcon name="paperclip" size={15} />
+                <span>生成时参考 {detail.materialPaths.length} 份资料</span>
+                <span title={detail.materialPaths.join("\n")}>
+                  {detail.materialPaths.join("、")}
+                </span>
+              </div>
+            )}
+            <DraftPreview draft={detail?.draft} />
+
+            {detail?.draft.config && (
+              <StudioDraftResources draft={detail.draft} agent={detail} />
+            )}
+          </div>
+          {!sameBase && <p>已切换基线版本，请向装配助手发送本次修改要求。</p>}
+
+          {operation?.state === "failed" && operation.kind !== "generate" && (
             <p role="alert">{operation.message || "装配未完成，请重试。"}</p>
           )}
           {(readError || pollError) && (
@@ -406,16 +495,73 @@ export function StudioConversation({
             </div>
           )}
         </section>
-        {agent && (
+
+        {operation?.kind === "generate" && (
+          <details
+            key={operation.operationId}
+            ref={progressRef}
+            data-state={operation.state}
+            className="studio-card studio-progress"
+            open={operation.state === "failed"}
+          >
+            <summary>
+              <strong>
+                生成进度{" "}
+                <span className="studio-progress-state">
+                  {stateName(operation.state)}
+                </span>
+              </strong>
+              <span className="studio-progress-message" role="status">
+                {operation.message ||
+                  {
+                    queued: "等待装配服务接收请求",
+                    running: "正在生成智能体，请展开查看阶段记录。",
+                    completed:
+                      "生成完成，可以查看文件、下载 ZIP 或发布到中台。",
+                    failed: "生成未完成，请检查最后一条阶段记录后重试。",
+                  }[operation.state]}
+              </span>
+            </summary>
+            <ol>
+              {operation.progress?.map((entry, i) => (
+                <li key={i} data-state={entry.state}>
+                  <time dateTime={entry.createdAt}>
+                    {new Date(entry.createdAt).toLocaleTimeString("zh-CN", {
+                      hour12: false,
+                    })}
+                  </time>
+                  <span>{entry.message}</span>
+                </li>
+              ))}
+            </ol>
+            <small>生成记录 · {operation.operationId}</small>
+          </details>
+        )}
+        {agent && versions.length > 0 && (
           <StudioCandidateFiles
-            key={agent.agentId}
+            key={
+              agent.agentId +
+              ":" +
+              versions[0].packageDigest +
+              ":" +
+              (operation?.packageDigest ?? "")
+            }
             agentId={agent.agentId}
-            versions={detail?.versions ?? agent.versions}
+            versions={versions}
+            initialDigest={
+              localOperation && operation?.packageDigest
+                ? operation.packageDigest
+                : versions[0].packageDigest
+            }
+            project={agent}
+            busy={busy || pending}
+            onUpgrade={onUpgrade}
+            refresh={refresh}
           />
         )}
         {agent && (
           <details className="studio-card studio-platform-tools">
-            <summary>项目资料、资源与版本</summary>
+            <summary>版本与候选包</summary>
             <fieldset className="platform-fields" disabled={busy || pending}>
               {agent.versions.length > 0 && (
                 <label>
@@ -434,19 +580,10 @@ export function StudioConversation({
                   </select>
                 </label>
               )}
-              <StudioProjectFiles
-                key={agent.agentId + ":" + baseDigest}
-                agentId={agent.agentId}
-                basePackageDigest={baseDigest || undefined}
-                refresh={refresh}
-                act={act}
-              />
-              <StudioProjectTools
-                key={agent.agentId + ":" + agent.revision}
+              <StudioCandidateImport
                 agent={agent}
-                draft={detail?.draft}
-                refresh={refresh}
                 act={act}
+                refresh={refresh}
               />
             </fieldset>
           </details>

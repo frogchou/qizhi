@@ -781,6 +781,9 @@ export function FactoryTaskDetail({
             key={q.id}
             taskId={task.id}
             question={q}
+            artifacts={detail.artifacts.filter((file) =>
+              q.previewArtifactIds?.includes(file.id),
+            )}
             stale={stale}
             onChange={refreshTask}
           />

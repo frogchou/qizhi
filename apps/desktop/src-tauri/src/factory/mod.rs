@@ -3,6 +3,7 @@ mod download;
 pub(crate) use download::suggested_name;
 mod route;
 pub mod studio;
+pub mod studio_archive;
 pub(crate) mod upload;
 
 use crate::{config::secret_store::SystemCredentialStore, database::Database};

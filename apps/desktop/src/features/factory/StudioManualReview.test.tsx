@@ -10,74 +10,113 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("submits the selected sealed digest without changing the trial, including a switch between projects and candidates", async () => {
-  const a = "a".repeat(64),
-    b = "b".repeat(64),
-    c = "c".repeat(64);
-  const sealed = (packageDigest: string, trialId?: string) => ({
-    version: "1.0.0",
-    state: "candidate",
-    packageDigest,
-    trialId,
+it("publishes only the selected digest and isolates receipts across projects", async () => {
+  const items = ["alpha", "beta"].map((id, i) => ({
+    agentId: id,
+    displayName: id,
+    version: "1.0.1",
+    config: {},
+    description: "",
+    revision: 1,
+    versions: ["a", "b"].map((c, j) => ({
+      packageDigest: (i ? ["d", "c"][j] : c).repeat(64),
+      version: "1.0." + j,
+      state: "candidate",
+      trialId: "old-trial",
+    })),
+  }));
+  const writes: unknown[] = [];
+  const invoke = vi.fn(async (_: string, { input }) => {
+    if (input.operation === "list") return { items };
+    if (input.operation === "agentDetail")
+      return {
+        ...items.find((v) => v.agentId === input.id),
+        messages: [],
+        draft: { state: "empty", canGenerate: false },
+      };
+    if (input.operation === "release") {
+      writes.push(input);
+      return { status: "pending_review" };
+    }
+    throw Error(input.operation);
   });
-  const items = [
-    {
-      agentId: "alpha",
-      displayName: "样例甲",
-      versions: [sealed(a), sealed(b, "failed-b")],
-    },
-    { agentId: "beta", displayName: "样例乙", versions: [sealed(c)] },
-  ];
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  render(
+    <StudioWorkspace
+      active
+      endpoint="https://studio.example.test"
+      onSettings={vi.fn()}
+    />,
+  );
+  await screen.findByRole("button", { name: "alpha" });
+  fireEvent.click(screen.getByRole("tab", { name: "智能体组装" }));
+  for (const item of items) {
+    fireEvent.change(screen.getByLabelText("装配项目"), {
+      target: { value: item.agentId },
+    });
+    fireEvent.change(await screen.findByLabelText("查看文件的版本"), {
+      target: { value: item.versions[1].packageDigest },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "发布到中台" }));
+    await screen.findByText("已提交中台审核。");
+    expect(screen.queryByRole("button", { name: "发布到中台" })).toBeNull();
+  }
+  expect(writes).toEqual(
+    items.map((v) => ({
+      operation: "release",
+      id: v.agentId,
+      body: {
+        submissionMode: "manual_review",
+        packageDigest: v.versions[1].packageDigest,
+      },
+    })),
+  );
+  expect(
+    invoke.mock.calls.some(([, a]) => a.input.operation.startsWith("trial")),
+  ).toBe(false);
+});
+
+it("同一版本登记过其他包时保留原记录并从所选包开始升级", async () => {
+  const current = "b".repeat(64),
+    registered = "a".repeat(64);
+  const agent = {
+    agentId: "review-demo",
+    displayName: "核对项目",
+    version: "1.0.0",
+    revision: 8,
+    config: {},
+    description: "核对",
+    versions: [
+      { version: "1.0.0", state: "candidate", packageDigest: current },
+      {
+        version: "1.0.0",
+        state: "pushed",
+        releaseStatus: "pending_review",
+        packageDigest: registered,
+      },
+    ],
+  };
   const invoke = vi.fn(
     async (
       _: string,
-      {
-        input,
-      }: {
-        input: {
-          operation: string;
-          id?: string;
-          body?: Record<string, unknown>;
-        };
-      },
+      { input }: { input: { operation: string; body?: unknown } },
     ) => {
-      switch (input.operation) {
-        case "list":
-          return { items };
-        case "task":
-          return { task: { id: "task-b", state: "failed", goal: "交付样例" } };
-        case "trialDetail":
-          return {
-            trialId: "failed-b",
-            state: "failed",
-            run: {
-              packageDigest: b,
-              state: "failed",
-              assertions: [
-                {
-                  name: "清单完整",
-                  category: "platform",
-                  required: true,
-                  passed: true,
-                },
-                {
-                  name: "旧版汇总",
-                  category: "expectation",
-                  origin: { kind: "inherited", version: "0.9.0" },
-                  expectations: ["逐月汇总"],
-                  required: true,
-                  passed: false,
-                },
-                { name: "老检查", required: true, passed: true },
-              ],
-              businessReview: { status: "missing", criteriaIds: ["sum"] },
-            },
-          };
-        case "release":
-          return { status: "pending_review" };
-        default:
-          throw Error("unexpected " + input.operation);
+      if (input.operation === "list") return { items: [agent] };
+      if (input.operation === "update") {
+        expect(input.body).toEqual({ version: "1.0.1", revision: 8 });
+        agent.version = "1.0.1";
+        agent.revision++;
+        return { ...agent };
       }
+      if (input.operation === "agentDetail")
+        return {
+          ...agent,
+          draft: { state: "empty", canGenerate: false },
+          messages: [],
+        };
+      if (input.operation === "releaseDetail")
+        return { packageDigest: registered, status: "ready" };
+      throw Error(input.operation);
     },
   );
   vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
@@ -88,172 +127,24 @@ it("submits the selected sealed digest without changing the trial, including a s
       onSettings={vi.fn()}
     />,
   );
-  await screen.findByRole("button", { name: "样例甲" });
-  fireEvent.click(screen.getByRole("tab", { name: "智能体测试" }));
-  const chooseAgent = (value: string) =>
-    fireEvent.change(screen.getByLabelText("装配项目"), { target: { value } });
-  const submit = async () => {
-    fireEvent.click(screen.getByRole("button", { name: "提交工厂发布审核" }));
-    await screen.findByText("已提交工厂发布审核。");
-  };
-  chooseAgent("alpha");
-  await submit();
-  fireEvent.change(screen.getByLabelText("生成记录"), { target: { value: b } });
-  const report = await screen.findByRole("region", { name: "测试过程" });
-  expect(
-    within(report).getByText(/必需项影响测试判定。已封存版本仍可提交工厂审核/),
-  ).toBeVisible();
-  expect(within(report).getByText("平台包规范")).toBeVisible();
-  expect(
-    within(report).getByText(/版本业务用例.*继承自版本 v0.9.0/),
-  ).toBeVisible();
-  expect(within(report).getByText(/关联期望 · 逐月汇总/)).toBeVisible();
-  expect(within(report).getByText(/历史用例 · 类型未记录/)).toBeVisible();
-  expect(screen.getByRole("button", { name: "认可试跑结果" })).toBeDisabled();
-  await submit();
-  expect(screen.getByRole("button", { name: "认可试跑结果" })).toBeDisabled();
-  chooseAgent("beta");
-  expect(screen.queryByRole("region", { name: "测试过程" })).toBeNull();
-  await submit();
-  const writes = invoke.mock.calls
-    .map(([, args]) => args.input)
-    .filter((i) => !["list", "trialDetail", "task"].includes(i.operation));
-  expect(writes).toEqual([
-    {
-      operation: "release",
-      id: "alpha",
-      body: { packageDigest: a, submissionMode: "manual_review" },
-    },
-    {
-      operation: "release",
-      id: "alpha",
-      body: {
-        packageDigest: b,
-        submissionMode: "manual_review",
-        trialId: "failed-b",
-      },
-    },
-    {
-      operation: "release",
-      id: "beta",
-      body: { packageDigest: c, submissionMode: "manual_review" },
-    },
-  ]);
-});
-
-it.each([
-  {
-    state: "awaiting_review",
-    business: "missing",
-    matches: true,
-    signatureRejected: false,
-  },
-  {
-    state: "accepted",
-    business: "met",
-    matches: false,
-    signatureRejected: false,
-  },
-  {
-    state: "accepted",
-    business: "met",
-    matches: true,
-    signatureRejected: true,
-  },
-])(
-  "preserves unresolved business evidence and uses only an explicitly selected manual path ($state, matching digest $matches)",
-  async ({ state, business, matches, signatureRejected }) => {
-    const digest = "d".repeat(64);
-    const releases: Record<string, unknown>[] = [];
-    const invoke = vi.fn(
-      async (
-        _: string,
-        {
-          input,
-        }: { input: { operation: string; body?: Record<string, unknown> } },
-      ) => {
-        switch (input.operation) {
-          case "list":
-            return {
-              items: [
-                {
-                  agentId: "source",
-                  displayName: "样例版本",
-                  versions: [
-                    {
-                      version: "1.0",
-                      state: "candidate",
-                      packageDigest: digest,
-                      trialId: "trial-source",
-                    },
-                  ],
-                },
-              ],
-            };
-          case "task":
-            return {
-              task: { id: "task-source", state, goal: "填好样例" },
-              currentReviewId: "round",
-            };
-          case "trialDetail":
-            return {
-              trialId: "trial-source",
-              state,
-              readyForPromotion: state === "accepted",
-              run: {
-                packageDigest: matches ? digest : "e".repeat(64),
-                state,
-                reviewId: "round",
-                acceptanceModel: "package_expectations",
-                assertions: [
-                  { name: "程序包检查", required: true, passed: true },
-                ],
-                businessReview: { status: business, criteriaIds: ["delivery"] },
-              },
-            };
-          case "release":
-            releases.push(input.body!);
-            if (signatureRejected && !input.body?.submissionMode)
-              throw Error("签名回执无效");
-            return { status: "pending_review" };
-          default:
-            throw Error(input.operation);
-        }
-      },
-    );
-    vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
-    render(
-      <StudioWorkspace
-        active
-        endpoint="https://studio.example.test"
-        onSettings={vi.fn()}
-      />,
-    );
-    await screen.findByRole("button", { name: "样例版本" });
-    fireEvent.click(screen.getByRole("tab", { name: "智能体测试" }));
-    fireEvent.change(screen.getByLabelText("装配项目"), {
-      target: { value: "source" },
-    });
-    await screen.findByRole("region", { name: "测试过程" });
-    expect(screen.getByRole("button", { name: "认可试跑结果" })).toBeDisabled();
-    const submit = screen.getByRole("button", { name: "提交工厂发布审核" });
-    fireEvent.click(submit);
-    if (signatureRejected) {
-      await screen.findByText("签名回执无效");
-      expect(releases).toEqual([{ trialId: "trial-source" }]);
-      fireEvent.click(screen.getByRole("button", { name: "改为人工提审" }));
-    }
-    await screen.findByText("已提交工厂发布审核。");
-    expect(releases[releases.length - 1]).toEqual({
-      packageDigest: digest,
-      submissionMode: "manual_review",
-      ...(matches && { trialId: "trial-source" }),
-    });
+  await screen.findByRole("button", { name: "核对项目" });
+  fireEvent.click(screen.getByRole("tab", { name: "智能体组装" }));
+  fireEvent.change(screen.getByLabelText("装配项目"), {
+    target: { value: agent.agentId },
+  });
+  expect(await screen.findByText(/已登记其他生成包/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "发布到中台" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "以此包升级到 1.0.1" }));
+  await waitFor(() =>
     expect(
-      invoke.mock.calls.map(([, args]) => args.input.operation),
-    ).not.toContain("accept");
-  },
-);
+      invoke.mock.calls.some(([, a]) => a.input.operation === "update"),
+    ).toBe(true),
+  );
+  expect(await screen.findByDisplayValue(/保留.*1.0.1/)).toBeVisible();
+  expect(
+    invoke.mock.calls.some(([, a]) => a.input.operation === "release"),
+  ).toBe(false);
+});
 
 it.each([
   { mode: "manual_review", testState: "not_run", label: "未试跑" },

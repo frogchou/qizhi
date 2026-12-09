@@ -10,7 +10,7 @@ import {
 } from "./studio-client";
 import "./studio-manager.css";
 
-type OpenAgent = (agent: StudioAgent, tab?: "assemble" | "test") => void;
+type OpenAgent = (agent: StudioAgent, tab?: "assemble") => void;
 type AgentFields = Pick<
   StudioAgent,
   "agentId" | "displayName" | "description" | "version"
@@ -570,11 +570,7 @@ export function StudioAgentManager({
                 <li key={v.packageDigest}>
                   <strong>v{v.version}</strong>
                   <span>
-                    {v.releaseStatus
-                      ? stateName(v.releaseStatus)
-                      : v.trialId
-                        ? "已有试跑"
-                        : "已生成"}
+                    {v.releaseStatus ? stateName(v.releaseStatus) : "已生成"}
                   </span>
                   <code title={v.packageDigest}>
                     {v.packageDigest.slice(0, 12)}
@@ -589,17 +585,7 @@ export function StudioAgentManager({
             <button className="ui-action" onClick={() => editAgent(detail)}>
               编辑信息
             </button>
-            {detail.versions.length > 0 && (
-              <button
-                className="ui-action"
-                onClick={() => {
-                  setReadAgent(undefined);
-                  onOpen(detail, "test");
-                }}
-              >
-                查看测试
-              </button>
-            )}
+
             <button
               className="ui-action ui-primary"
               onClick={() => {

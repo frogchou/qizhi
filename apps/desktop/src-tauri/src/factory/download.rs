@@ -123,8 +123,11 @@ pub(super) fn preview_png(auth: Auth, task: &str, artifact: &str) -> Result<Vec<
     if bytes.len() as u64 > LIMIT {
         return Err(TOO_LARGE.into());
     }
-    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return Err("归档内容不是有效的 PNG 图片，可下载原文件核对。".into());
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        && !bytes.starts_with(b"\xff\xd8\xff")
+        && !(bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"))
+    {
+        return Err("归档内容不是有效的 PNG、JPEG 或 WebP 图片，可下载原文件核对。".into());
     }
     Ok(bytes)
 }
@@ -180,11 +183,9 @@ mod tests {
                     request += &line;
                 }
                 assert!(request.starts_with("GET /v1/tasks/order/artifacts/painting HTTP/1.1"));
-                assert!(
-                    request
-                        .to_lowercase()
-                        .contains("authorization: bearer test-only\r\n")
-                );
+                assert!(request
+                    .to_lowercase()
+                    .contains("authorization: bearer test-only\r\n"));
                 write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: {response_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
                 socket.write_all(body).unwrap();
             }
@@ -202,11 +203,9 @@ mod tests {
         let path = dir.path().join("原图.png");
         write_to_destination(response, length, &path).unwrap();
         assert_eq!(std::fs::read(path).unwrap(), png);
-        assert!(
-            preview_png(auth(), "order", "painting")
-                .unwrap_err()
-                .contains("有效的 PNG")
-        );
+        assert!(preview_png(auth(), "order", "painting")
+            .unwrap_err()
+            .contains("有效的 PNG"));
         handle.join().unwrap();
     }
 

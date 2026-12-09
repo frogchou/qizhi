@@ -41,7 +41,7 @@ function DeliveryBody({
   );
 }
 
-function DeliveryFiles({
+export function DeliveryFiles({
   taskId,
   artifacts,
   busy,
@@ -126,13 +126,13 @@ function ArtifactActions({
       if (!controller.signal.aborted) setPreview({ error: errorText(err) });
     }
   }
-  const png =
-    /^image\/png(?:;|$)/i.test(artifact.mediaType) ||
-    /\.png$/i.test(artifact.fileName);
+  const image =
+    /^image\/(png|jpeg|webp)(?:;|$)/i.test(artifact.mediaType) ||
+    /\.(png|jpe?g|webp)$/i.test(artifact.fileName);
   return (
     <div className="live-png-preview">
       <div className="fc-actions">
-        {png && (
+        {image && (
           <button
             type="button"
             className="ui-action ui-small"
@@ -224,7 +224,17 @@ export function FactoryDelivery({
       const artifact = artifacts.get(id);
       return artifact ? [artifact] : [];
     });
-  const deliverables = files(delivery.artifactIds);
+  const pending = new Set(
+    detail.interactions
+      ?.filter((q) => q.state === "pending")
+      .flatMap((q) => q.previewArtifactIds ?? []),
+  );
+  const reviewFiles = files(
+    delivery.artifactIds.filter((id) => pending.has(id)),
+  );
+  const deliverables = files(
+    delivery.artifactIds.filter((id) => !pending.has(id)),
+  );
   const previous = files(delivery.previousArtifactIds ?? []);
   const supporting = files(
     delivery.supportingArtifactIds.filter(
@@ -283,6 +293,17 @@ export function FactoryDelivery({
           <DeliveryBody body={answer.body} format={answer.format} />
         </article>
       ))}
+      {reviewFiles.length > 0 && (
+        <section aria-label="待确认文件">
+          <h3>待确认文件</h3>
+          <DeliveryFiles
+            taskId={detail.task.id}
+            artifacts={reviewFiles}
+            busy={action.busy}
+            onDownload={onDownload}
+          />
+        </section>
+      )}
       {deliverables.length > 0 && (
         <section aria-label="交付文件">
           <h3>
@@ -297,9 +318,9 @@ export function FactoryDelivery({
           />
         </section>
       )}
-      {!delivery.answers.length && !deliverables.length && (
-        <Empty>本次修订尚无可展示的成果</Empty>
-      )}
+      {!delivery.answers.length &&
+        !deliverables.length &&
+        !reviewFiles.length && <Empty>本次修订尚无可展示的成果</Empty>}
       {supporting.length > 0 && (
         <details className="live-delivery-records">
           <summary>执行与质检记录（{supporting.length}）</summary>
