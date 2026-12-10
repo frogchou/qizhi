@@ -4,7 +4,7 @@ use crate::{
 };
 use chrono::Utc;
 use rusqlite::OptionalExtension;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::contracts::FileRecord;
 
@@ -67,44 +67,18 @@ impl ValueAssessmentRepository {
         &self,
         files: &[FileRecord],
     ) -> Result<HashMap<i64, FileValueAssessment>, AppError> {
-        let requested = files
-            .iter()
-            .map(|file| {
-                (
-                    file.canonical_path.clone(),
-                    file.file_identity.clone(),
-                    file.modified_at_utc_ms,
-                )
-            })
-            .collect::<HashSet<_>>();
-        let ids = files
-            .iter()
-            .map(|file| {
-                (
-                    (
-                        file.canonical_path.clone(),
-                        file.file_identity.clone(),
-                        file.modified_at_utc_ms,
-                    ),
-                    file.id,
-                )
-            })
-            .collect::<HashMap<_, _>>();
-        Ok(self
-            .list()?
-            .into_iter()
-            .filter_map(|assessment| {
-                let key = (
-                    assessment.canonical_path.clone(),
-                    assessment.file_identity.clone(),
-                    assessment.modified_at_utc_ms,
-                );
-                requested
-                    .contains(&key)
-                    .then(|| ids.get(&key).copied().map(|id| (id, assessment)))
-                    .flatten()
-            })
-            .collect())
+        self.database.with_connection(|connection| {
+            let mut found = HashMap::new();
+            let mut statement = connection.prepare_cached(
+                "SELECT canonical_path,file_identity,modified_at_utc_ms,status,score,confidence,message,evaluated_at_utc_ms FROM file_value_assessments WHERE canonical_path=?1 AND file_identity=?2 AND modified_at_utc_ms=?3"
+            )?;
+            for file in files {
+                if let Some(assessment) = statement.query_row(
+                    (&file.canonical_path,&file.file_identity,file.modified_at_utc_ms),map_row
+                ).optional()? { found.insert(file.id,assessment); }
+            }
+            Ok(found)
+        })
     }
 }
 

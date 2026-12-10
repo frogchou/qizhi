@@ -16,6 +16,7 @@ import {
 } from "./FactoryControls";
 import {
   stateName,
+  taskStateName,
   when,
   type OpenAgent,
   type TaskNode,
@@ -41,7 +42,17 @@ function Plan({ detail, onAgent }: { detail: TaskDetail; onAgent: OpenAgent }) {
     detail.plans.find((p) => String(p.version) === version) ??
     detail.plans.find((p) => p.version === detail.task.current_plan_version) ??
     detail.plans[0];
-  const summary = plan?.plan.planner ?? detail.planSummary;
+  const { task } = detail;
+  const failedRevision =
+    task.state === "planning_failed" && (task.revision_number ?? 0) > 0;
+  const revision = failedRevision
+    ? detail.revisions?.find((r) => r.revisionNumber === task.revision_number)
+    : undefined;
+  const historicalPlan = !!revision && revision.planVersion !== plan?.version;
+  const lastVersion = task.current_plan_version ?? detail.plans[0]?.version;
+  const summary =
+    plan?.plan.planner ??
+    (plan && plan.version !== lastVersion ? undefined : detail.planSummary);
   const nodes = detail.nodes.filter((n) => !plan || n.plan_id === plan.id);
   return (
     <>
@@ -59,6 +70,19 @@ function Plan({ detail, onAgent }: { detail: TaskDetail; onAgent: OpenAgent }) {
             "v" + p.version + " · " + when(p.created_at),
           ])}
         />
+      )}
+      {failedRevision && (
+        <>
+          {revision?.planVersion === null && (
+            <p>第 {task.revision_number} 次修订未生成新计划。</p>
+          )}
+          {plan && (
+            <h4>
+              {historicalPlan ? "历史计划" : "已保存的计划"} v{plan.version} ·{" "}
+              {stateName(plan.state)}
+            </h4>
+          )}
+        </>
       )}
       {summary?.intent && <p>{summary.intent}</p>}
       {summary?.summary && <p className="live-prose">{summary.summary}</p>}
@@ -88,7 +112,11 @@ function Plan({ detail, onAgent }: { detail: TaskDetail; onAgent: OpenAgent }) {
           ]}
         />
       )}
-      <h3>节点与依赖</h3>
+      <h3>
+        {historicalPlan && plan
+          ? "计划 v" + plan.version + " 的节点与依赖"
+          : "节点与依赖"}
+      </h3>
       {nodes.map((node) => {
         const spec = plan?.plan.nodes?.find((n) => n.id === node.node_key),
           deps = node.depends_on ?? spec?.dependsOn ?? [];
@@ -720,7 +748,10 @@ export function FactoryTaskDetail({
   return (
     <>
       <span className="live-task-status">
-        <Badge value={task.state} />
+        <Badge
+          value={task.state}
+          label={taskStateName(task.state, task.revision_number)}
+        />
         <ContextHelp id="task" />
       </span>
       <Facts

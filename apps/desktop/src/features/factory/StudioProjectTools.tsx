@@ -6,7 +6,7 @@ import { loadCatalog, type StudioCatalog } from "./studio-resources";
 import {
   type StudioAgent,
   type StudioDraft,
-  studioRequest,
+  importStudioPackage,
 } from "./studio-client";
 
 type Props = {
@@ -17,7 +17,10 @@ type Props = {
     value: import("./StudioProjectFiles").PendingUpload | undefined,
   ) => void;
   basePackageDigest?: string;
-  act: (work: () => Promise<void>, message: string) => Promise<void>;
+  act: (
+    work: () => Promise<void>,
+    message: string | (() => string),
+  ) => Promise<void>;
   refresh: () => Promise<void>;
 };
 
@@ -147,14 +150,29 @@ export function StudioProjectTools({
 }
 
 export function StudioCandidateImport({ agent, act, refresh }: Props) {
-  const [file, setFile] = useState<File>();
   const [digest, setDigest] = useState("");
   const [showImport, setShowImport] = useState(false);
+  function pickAndImport() {
+    let imported = false;
+    void act(
+      async () => {
+        imported = await importStudioPackage(
+          agent.agentId,
+          digest.toLowerCase(),
+        );
+        if (!imported) return;
+        setDigest("");
+        setShowImport(false);
+        await refresh();
+      },
+      () => (imported ? "已导入智能体包，可以在生成文件中查看和发布。" : ""),
+    );
+  }
   return (
     <>
       <p className="live-subtle">
-        导入已封存的智能体 ZIP 和摘要，可直接发布到中台。上传 Skill
-        请使用「上传智能体资料」。
+        输入封存时的摘要，再选择候选 ZIP（最大 145
+        MiB）。核验通过后可发布到中台。上传 Skill 请使用「上传智能体资料」。
       </p>
       <button
         type="button"
@@ -167,14 +185,6 @@ export function StudioCandidateImport({ agent, act, refresh }: Props) {
       {showImport && (
         <section className="platform-fields">
           <label>
-            候选 ZIP 文件
-            <input
-              type="file"
-              accept=".zip,application/zip"
-              onChange={(e) => setFile(e.target.files?.[0])}
-            />
-          </label>
-          <label>
             封存时的程序包摘要（SHA-256）
             <input
               className="ui-field"
@@ -184,36 +194,10 @@ export function StudioCandidateImport({ agent, act, refresh }: Props) {
           </label>
           <button
             className="ui-action"
-            disabled={!file || !/^[a-fA-F0-9]{64}$/.test(digest)}
-            onClick={() =>
-              void act(async () => {
-                if (
-                  !file ||
-                  4 * Math.ceil(file.size / 3) + 160 > 16 * 1024 * 1024
-                )
-                  throw Error("候选 ZIP 超过装配平台的导入大小限制。");
-                const archiveBase64 = await new Promise<string>(
-                  (resolve, reject) => {
-                    const reader = new FileReader();
-                    reader.onerror = () => reject(Error("无法读取所选 ZIP。"));
-                    reader.onload = () =>
-                      resolve(String(reader.result).split(",")[1]);
-                    reader.readAsDataURL(file);
-                  },
-                );
-                await studioRequest({
-                  operation: "importCandidate",
-                  id: agent.agentId,
-                  body: { archiveBase64, packageDigest: digest.toLowerCase() },
-                });
-                setFile(undefined);
-                setDigest("");
-                setShowImport(false);
-                await refresh();
-              }, "已导入智能体包，可以在生成文件中查看和发布。")
-            }
+            disabled={!/^[a-fA-F0-9]{64}$/.test(digest)}
+            onClick={pickAndImport}
           >
-            核验并导入
+            选择 ZIP 并核验导入
           </button>
         </section>
       )}

@@ -12,6 +12,28 @@ import {
 } from "./factory-model";
 import "./factory-delivery.css";
 
+export async function downloadDeliveryFile(
+  taskId: string,
+  file: TaskDetail["artifacts"][number],
+) {
+  const saved = await factoryApi.download(taskId, file.id, file.fileName);
+  if (!saved) return "已取消保存";
+  if (saved === true) return "已开始下载 " + file.fileName;
+  return {
+    message: "已保存 " + saved.fileName,
+    actions: [
+      {
+        label: "打开文件",
+        run: () => factoryApi.openDownload(saved.id, "open"),
+      },
+      {
+        label: "打开文件夹",
+        run: () => factoryApi.openDownload(saved.id, "reveal"),
+      },
+    ],
+  };
+}
+
 function DeliveryBody({
   body,
   format,
@@ -242,15 +264,7 @@ export function FactoryDelivery({
     ),
   );
   const onDownload = (artifact: TaskDetail["artifacts"][number]) =>
-    void action.run(async () =>
-      (await factoryApi.download(
-        detail.task.id,
-        artifact.id,
-        artifact.fileName,
-      ))
-        ? "已保存 " + artifact.fileName
-        : "已取消保存",
-    );
+    void action.run(() => downloadDeliveryFile(detail.task.id, artifact));
   const copy = () =>
     void action.run(async () => {
       if (!navigator.clipboard?.writeText)

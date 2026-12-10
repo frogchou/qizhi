@@ -111,7 +111,6 @@ pub enum Operation {
     Message,
     Generate,
     EditDraft,
-    ImportCandidate,
     Workspace,
     CandidateFiles,
     CandidateFile,
@@ -202,9 +201,6 @@ impl StudioRequest {
             (Operation::ImportWorkspace, id, "") => {
                 (Method::POST, format!("{agents}/{id}/workspace"))
             }
-            (Operation::ImportCandidate, id, "") => {
-                (Method::POST, format!("{agents}/{id}/candidates"))
-            }
             (Operation::OperationDetail, id, "") => {
                 (Method::GET, format!("/v1/assembly/operations/{id}"))
             }
@@ -253,18 +249,20 @@ async fn request(
         }));
     if let Some(body) = body {
         let bytes = serde_json::to_vec(&body).map_err(|_| INVALID)?;
-        let limit = if path.ends_with("/candidates") {
-            16 * 1024 * 1024
-        } else {
-            512 * 1024
-        };
-        if bytes.len() > limit {
+        if bytes.len() > 512 * 1024 {
             return Err("装配请求超过大小限制。".into());
         }
         request = request
             .header(header::CONTENT_TYPE, "application/json")
             .body(bytes);
     }
+    studio_response(request, false).await
+}
+
+async fn studio_response(
+    request: reqwest::RequestBuilder,
+    workspace_zip: bool,
+) -> Result<Value, String> {
     let mut response = request.send().await.map_err(|e| {
         if e.is_timeout() {
             "装配请求超时，请刷新记录确认进度。"
@@ -294,6 +292,9 @@ async fn request(
             return Err(format!("{reason}（HTTP 409）"));
         }
         let reason = match status.as_u16() {
+            400 | 422 if workspace_zip => "请检查 ZIP 格式、文件路径和内容，使用普通未加密的 ZIP。",
+            413 if workspace_zip => "ZIP 或展开后的资料超过平台限制，请拆分后上传。",
+            409 if workspace_zip => "资料修订已变化，请刷新资料后重新上传。",
             300..=399 => "请将装配平台连接设置为重定向后的最终地址。",
             401 | 403 => "装配平台拒绝访问，请检查专用密钥与操作权限。",
             404 => "装配平台未找到此资源或接口，请刷新并检查服务版本。",
@@ -354,6 +355,162 @@ pub async fn assembly_request(
     request(&state.client, auth, method, &path, input.body).await
 }
 
+const MAX_WORKSPACE_ZIP: usize = 50 * 1024 * 1024;
+
+fn workspace_zip_path(agent_id: &str, revision: &str, bytes: usize) -> Result<String, String> {
+    if bytes > MAX_WORKSPACE_ZIP {
+        return Err("ZIP 压缩包不能超过 50 MiB。".into());
+    }
+    let revision = revision.parse::<u64>().map_err(|_| INVALID)?;
+    if !route::valid_id(agent_id) || bytes == 0 {
+        return Err(INVALID.into());
+    }
+    Ok(format!(
+        "/v1/assembly/agents/{agent_id}/workspace-zip?revision={revision}"
+    ))
+}
+
+async fn send_workspace_zip(
+    client: &Client,
+    auth: Auth,
+    path: &str,
+    bytes: Vec<u8>,
+) -> Result<Value, String> {
+    let request = client
+        .post(format!("{}{path}", auth.endpoint))
+        .bearer_auth(auth.token)
+        .header(header::ACCEPT, "application/json")
+        .header(header::CONTENT_TYPE, "application/zip")
+        .timeout(Duration::from_secs(120))
+        .body(bytes);
+    studio_response(request, true).await
+}
+
+#[tauri::command]
+pub async fn assembly_import_workspace_zip(
+    state: State<'_, FactoryBridge>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<Value, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(INVALID.into());
+    };
+    let header = |name: &str| {
+        request
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .ok_or(INVALID)
+    };
+    let path = workspace_zip_path(
+        header("x-studio-agent")?,
+        header("x-studio-revision")?,
+        bytes.len(),
+    )?;
+    let auth = state.assembly.for_live().map_err(|_| CONNECTION)?;
+    send_workspace_zip(&state.client, auth, &path, bytes.to_vec()).await
+}
+
+const MAX_CANDIDATE_ZIP: u64 = 145 * 1024 * 1024;
+
+fn candidate_request_valid(agent_id: &str, digest: &str) -> bool {
+    route::valid_id(agent_id) && digest.len() == 64 && digest.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+async fn send_candidate_package(
+    client: &Client,
+    auth: Auth,
+    agent_id: &str,
+    digest: &str,
+    file: tokio::fs::File,
+) -> Result<(), String> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use futures_util::{StreamExt, stream};
+    use std::io;
+    use tokio::io::AsyncReadExt;
+
+    let metadata = file.metadata().await.map_err(|_| "无法读取所选 ZIP。")?;
+    let size = metadata.len();
+    if !metadata.is_file() || size == 0 {
+        return Err("请选择非空 ZIP 文件。".into());
+    }
+    if size > MAX_CANDIDATE_ZIP {
+        return Err("候选 ZIP 不能超过 145 MiB。".into());
+    }
+
+    let prefix = format!(r#"{{"packageDigest":"{digest}","archiveBase64":""#);
+    let suffix = br#""}"#;
+    let length = prefix.len() as u64 + size.div_ceil(3) * 4 + suffix.len() as u64;
+    // Three-byte-aligned batches keep padding confined to the final base64 group.
+    let archive = stream::try_unfold((file, size), |(mut file, left)| async move {
+        if left == 0 {
+            return Ok(None);
+        }
+        let size = left.min(48 * 1024);
+        let mut bytes = vec![0; size as usize];
+        file.read_exact(&mut bytes).await?;
+        Ok::<_, io::Error>(Some((
+            STANDARD.encode(bytes).into_bytes(),
+            (file, left - size),
+        )))
+    });
+    let body = stream::once(async move { Ok(prefix.into_bytes()) })
+        .chain(archive)
+        .chain(stream::once(async { Ok(suffix.to_vec()) }));
+    let request = client
+        .post(format!(
+            "{}/v1/assembly/agents/{agent_id}/candidates",
+            auth.endpoint
+        ))
+        .bearer_auth(auth.token)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CONTENT_LENGTH, length)
+        .timeout(Duration::from_secs(600))
+        .body(reqwest::Body::wrap_stream(body));
+    let receipt = studio_response(request, false).await?;
+    if receipt["agentId"] != agent_id || receipt["packageDigest"] != digest {
+        return Err(WIRE.into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn assembly_import_package(
+    app: tauri::AppHandle,
+    state: State<'_, FactoryBridge>,
+    agent_id: String,
+    digest: String,
+) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+    if !candidate_request_valid(&agent_id, &digest) {
+        return Err(INVALID.into());
+    }
+    let auth = state.assembly.for_live().map_err(|_| CONNECTION)?;
+    let selected = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .add_filter("ZIP", &["zip"])
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(|_| "无法打开文件选择窗口。")?;
+    let Some(selected) = selected else {
+        return Ok(false);
+    };
+    let path = selected.into_path().map_err(|_| "无法读取所选 ZIP。")?;
+    let file = tokio::fs::File::open(path)
+        .await
+        .map_err(|_| "无法读取所选 ZIP。")?;
+    send_candidate_package(
+        &state.client,
+        auth,
+        &agent_id,
+        &digest.to_ascii_lowercase(),
+        file,
+    )
+    .await?;
+    Ok(true)
+}
+
 #[tauri::command]
 pub async fn assembly_export_package(
     app: tauri::AppHandle,
@@ -361,17 +518,14 @@ pub async fn assembly_export_package(
     agent_id: String,
     digest: String,
 ) -> Result<bool, String> {
-    if !route::valid_id(&agent_id)
-        || digest.len() != 64
-        || !digest.bytes().all(|c| c.is_ascii_hexdigit())
-    {
+    if !candidate_request_valid(&agent_id, &digest) {
         return Err(INVALID.into());
     }
     let path = format!("/v1/assembly/agents/{agent_id}/candidates/{digest}/archive");
     let file_name = format!("{agent_id}-{}.zip", &digest[..12]);
     let auth = state.assembly.for_live().map_err(|_| CONNECTION)?;
     tauri::async_runtime::spawn_blocking(move || {
-        super::download::download(app, auth, path, file_name)
+        super::download::download(app, auth, path, file_name, Some(MAX_CANDIDATE_ZIP))
     })
     .await
     .map_err(|_| "下载中断，请重试。".to_owned())?
@@ -391,7 +545,7 @@ pub async fn assembly_download(
     let path = format!("/v1/assembly/trials/{trial_id}/artifacts/{artifact_id}");
     let auth = state.assembly.for_live().map_err(|_| CONNECTION)?;
     tauri::async_runtime::spawn_blocking(move || {
-        super::download::download(app, auth, path, file_name)
+        super::download::download(app, auth, path, file_name, None)
     })
     .await
     .map_err(|_| "下载中断，请重试。".to_owned())?
@@ -460,6 +614,168 @@ mod tests {
         ] {
             assert!(parse(invalid).is_err());
         }
+    }
+
+    #[test]
+    fn workspace_zip_accepts_fifty_mib_and_posts_unchanged_binary_with_auth() {
+        use std::io::{BufRead, BufReader};
+        let path = workspace_zip_path("writer", "7", MAX_WORKSPACE_ZIP).unwrap();
+        assert!(workspace_zip_path("writer", "7", MAX_WORKSPACE_ZIP + 1).is_err());
+        assert!(workspace_zip_path("writer", "7", 0).is_err());
+        assert!(workspace_zip_path("../writer", "7", 1).is_err());
+        assert!(workspace_zip_path("writer", "7&extra", 1).is_err());
+        let bytes = [b'P', b'K', 0, 128, 255, 13, 10];
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(&mut socket);
+            let mut lines = Vec::new();
+            loop {
+                let mut line = String::new();
+                assert!(reader.read_line(&mut line).unwrap() > 0);
+                if line == "\r\n" {
+                    break;
+                }
+                lines.push(line.trim_end().to_ascii_lowercase());
+            }
+            assert_eq!(
+                lines[0],
+                "post /v1/assembly/agents/writer/workspace-zip?revision=7 http/1.1"
+            );
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line == "authorization: bearer fixture")
+            );
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line == "content-type: application/zip")
+            );
+            let mut body = [0; 7];
+            reader.read_exact(&mut body).unwrap();
+            assert_eq!(body, bytes);
+            let response = r#"{"revision":8}"#;
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{response}",
+                response.len()
+            )
+            .unwrap();
+        });
+        tauri::async_runtime::block_on(async {
+            let client = Client::builder().no_proxy().build().unwrap();
+            let auth = Auth {
+                endpoint,
+                token: "fixture".into(),
+            };
+            let receipt = send_workspace_zip(&client, auth, &path, bytes.to_vec())
+                .await
+                .unwrap();
+            assert_eq!(receipt["revision"], 8);
+        });
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn import_streams_large_candidates_with_the_sealed_digest() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        use std::{
+            fs::File,
+            io::{BufRead, BufReader, Seek},
+        };
+
+        let mut fixture = tempfile::tempfile().unwrap();
+        if let Some(path) = std::env::var_os("STUDIO_TEST_CANDIDATE_ZIP") {
+            std::io::copy(&mut File::open(path).unwrap(), &mut fixture).unwrap();
+        } else {
+            fixture.set_len(33 * 1024 * 1024 + 1).unwrap();
+        }
+        fixture.rewind().unwrap();
+        let mut expected = Vec::new();
+        fixture.read_to_end(&mut expected).unwrap();
+        fixture.rewind().unwrap();
+        let digest = "b".repeat(64);
+        let expected_digest = digest.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(&mut socket);
+            let mut length = None;
+            let mut headers = Vec::new();
+            loop {
+                let mut line = String::new();
+                assert!(reader.read_line(&mut line).unwrap() > 0);
+                if line == "\r\n" {
+                    break;
+                }
+                let line = line.trim_end().to_ascii_lowercase();
+                if let Some(n) = line.strip_prefix("content-length: ") {
+                    length = Some(n.parse::<usize>().unwrap());
+                }
+                headers.push(line);
+            }
+            assert_eq!(
+                headers[0],
+                "post /v1/assembly/agents/writer/candidates http/1.1"
+            );
+            assert!(headers.iter().any(|h| h == "authorization: bearer fixture"));
+            assert!(
+                headers
+                    .iter()
+                    .any(|h| h == "content-type: application/json")
+            );
+            let mut body = vec![0; length.unwrap()];
+            reader.read_exact(&mut body).unwrap();
+            let json: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(json["packageDigest"], expected_digest);
+            assert!(
+                STANDARD
+                    .decode(json["archiveBase64"].as_str().unwrap())
+                    .unwrap()
+                    == expected
+            );
+            let response = json!({"agentId":"writer","packageDigest": expected_digest}).to_string();
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{response}",
+                response.len()
+            )
+            .unwrap();
+        });
+        tauri::async_runtime::block_on(async {
+            let client = Client::builder().no_proxy().build().unwrap();
+            let auth = || Auth {
+                endpoint: endpoint.clone(),
+                token: "fixture".into(),
+            };
+            send_candidate_package(
+                &client,
+                auth(),
+                "writer",
+                &digest,
+                tokio::fs::File::from_std(fixture),
+            )
+            .await
+            .unwrap();
+            let oversized = tempfile::tempfile().unwrap();
+            oversized.set_len(MAX_CANDIDATE_ZIP + 1).unwrap();
+            assert!(
+                send_candidate_package(
+                    &client,
+                    auth(),
+                    "writer",
+                    &digest,
+                    tokio::fs::File::from_std(oversized)
+                )
+                .await
+                .unwrap_err()
+                .contains("145 MiB")
+            );
+        });
+        server.join().unwrap();
     }
 
     #[test]

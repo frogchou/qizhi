@@ -3,7 +3,6 @@ mod download;
 pub(crate) use download::suggested_name;
 mod route;
 pub mod studio;
-pub mod studio_archive;
 pub(crate) mod upload;
 
 use crate::{config::secret_store::SystemCredentialStore, database::Database};
@@ -11,8 +10,14 @@ use connection::{Auth, ConnectionInput, ConnectionStore, Settings};
 use futures_util::future::{AbortHandle, Abortable};
 use reqwest::{Client, Method, StatusCode, header};
 use serde_json::Value;
-use std::{collections::HashMap, sync::Mutex, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    path::PathBuf,
+    sync::Mutex,
+    time::Duration,
+};
 use tauri::State;
+use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
 
 const WIRE_ERROR: &str = "工厂服务返回了无效数据，请检查控制面地址和版本。";
@@ -23,6 +28,7 @@ pub struct FactoryBridge {
     assembly: ConnectionStore<SystemCredentialStore>,
     client: Client,
     reads: Mutex<HashMap<Uuid, AbortHandle>>,
+    downloads: Mutex<VecDeque<(Uuid, PathBuf)>>,
 }
 
 impl FactoryBridge {
@@ -37,6 +43,7 @@ impl FactoryBridge {
             connection: ConnectionStore::new(database, SystemCredentialStore),
             client,
             reads: Mutex::new(HashMap::new()),
+            downloads: Mutex::default(),
         })
     }
 }
@@ -365,6 +372,62 @@ pub async fn factory_preview_png(
     .map(tauri::ipc::Response::new)
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedDelivery {
+    id: Uuid,
+    file_name: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DownloadAction {
+    Open,
+    Reveal,
+}
+
+#[tauri::command]
+pub fn factory_open_download(
+    app: tauri::AppHandle,
+    state: State<'_, FactoryBridge>,
+    id: Uuid,
+    action: DownloadAction,
+) -> Result<(), String> {
+    let path = state
+        .downloads
+        .lock()
+        .map_err(|_| "无法读取下载记录。")?
+        .iter()
+        .find(|(key, _)| *key == id)
+        .map(|(_, path)| path.clone())
+        .ok_or("找不到这次下载记录。")?;
+    match action {
+        DownloadAction::Open => {
+            if !path.is_file() {
+                return Err("文件已移动或删除。".into());
+            }
+            app.opener()
+                .open_path(path.to_string_lossy(), None::<&str>)
+                .map_err(|_| "无法用默认程序打开文件。".into())
+        }
+        DownloadAction::Reveal => {
+            if path.is_file() {
+                app.opener()
+                    .reveal_item_in_dir(&path)
+                    .map_err(|_| "无法打开文件所在目录。".into())
+            } else {
+                let parent = path
+                    .parent()
+                    .filter(|p| p.is_dir())
+                    .ok_or("文件所在目录已移动或删除。")?;
+                app.opener()
+                    .open_path(parent.to_string_lossy(), None::<&str>)
+                    .map_err(|_| "无法打开文件所在目录。".into())
+            }
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn factory_download(
     app: tauri::AppHandle,
@@ -372,9 +435,29 @@ pub async fn factory_download(
     task_id: String,
     artifact_id: String,
     file_name: String,
-) -> Result<bool, String> {
+) -> Result<Option<SavedDelivery>, String> {
     let route = route::artifact(&task_id, &artifact_id)?;
-    save_delivery(app, state.connection.for_live()?, route, file_name).await
+    let auth = state.connection.for_live()?;
+    let path = tauri::async_runtime::spawn_blocking(move || {
+        download::download_to_file(app, auth, route, file_name, None)
+    })
+    .await
+    .map_err(|_| "交付物下载中断。")??;
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    let file_name = path
+        .file_name()
+        .ok_or("无法读取保存的文件名。")?
+        .to_string_lossy()
+        .into_owned();
+    let id = Uuid::new_v4();
+    let mut downloads = state.downloads.lock().map_err(|_| "无法记录下载位置。")?;
+    if downloads.len() >= 32 {
+        downloads.pop_front();
+    }
+    downloads.push_back((id, path));
+    Ok(Some(SavedDelivery { id, file_name }))
 }
 
 #[tauri::command]
@@ -396,7 +479,7 @@ async fn save_delivery(
     route: String,
     name: String,
 ) -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(move || download::download(app, auth, route, name))
+    tauri::async_runtime::spawn_blocking(move || download::download(app, auth, route, name, None))
         .await
         .map_err(|_| "交付物下载中断。".to_owned())?
 }

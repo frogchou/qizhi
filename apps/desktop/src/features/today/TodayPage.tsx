@@ -1,3 +1,8 @@
+import {
+  assessmentKey,
+  useLazyFileValues,
+  type AssessmentFile,
+} from "./useLazyFileValues";
 import { AddToBasketButton } from "../materials/MaterialBasket";
 import { ControlIcon } from "../../components/ControlIcon";
 import "./today-actions.css";
@@ -273,7 +278,23 @@ export function TodayPage({
   const [followingExistingScan, setFollowingExistingScan] = useState(false);
   const completingExistingScan = useRef(false);
   const viewRef = useRef<WorkspaceView>("today");
-  const evaluatingIds = useRef(new Set<number>());
+  const [jevEnabled, setJevEnabled] = useState(false);
+  const [assessmentCycle, setAssessmentCycle] = useState(0);
+  const [treeCandidates, setTreeCandidates] = useState<AssessmentFile[]>([]);
+  const initialScan = useRef(false);
+  const queryKey = useRef("");
+  useEffect(() => {
+    let active = true;
+    commands
+      .getJevEvaluationEnabled?.()
+      .then((v) => {
+        if (active) setJevEnabled(v);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [commands]);
   const contextMenuRef = useRef<HTMLDivElement>(null);
 
   function basketSource(fileId?: number) {
@@ -324,14 +345,22 @@ export function TodayPage({
   }
 
   useEffect(() => {
+    let active = true;
     commands
       .getTodaySnapshot()
       .then((cachedSnapshot) => {
-        if (viewRef.current === "today") setSnapshot(cachedSnapshot);
-        void refresh("today");
+        if (!active || viewRef.current !== "today") return;
+        setSnapshot(cachedSnapshot);
+        if (
+          cachedSnapshot.state === "ready" &&
+          cachedSnapshot.files.length &&
+          commands.queryTodayWorkspace
+        )
+          initialScan.current = true;
+        else void refresh("today");
       })
       .catch((error: unknown) => {
-        if (viewRef.current === "today") {
+        if (active && viewRef.current === "today") {
           setSnapshot({
             state: "unavailable",
             remediation: readableError(error, "无法读取本地今日记录。"),
@@ -340,6 +369,9 @@ export function TodayPage({
           });
         }
       });
+    return () => {
+      active = false;
+    };
   }, [commands]);
   useEffect(() => {
     commands
@@ -452,123 +484,47 @@ export function TodayPage({
   }, [fileMenu]);
   useEffect(() => {
     if (
-      commands.queryTodayWorkspace ||
-      view !== "today" ||
-      !commands.evaluateTodayFiles ||
-      !snapshot ||
-      snapshot.state !== "ready"
-    ) {
-      return;
-    }
-    const fileIds = snapshot.files
-      .filter(
-        (file) =>
-          file.status === "待分析" &&
-          fileCategory(file.canonicalPath) === "documents" &&
-          !evaluatingIds.current.has(file.id),
-      )
-      .map((file) => file.id);
-    if (fileIds.length === 0) return;
-    fileIds.forEach((id) => evaluatingIds.current.add(id));
-    let active = true;
-    commands
-      .evaluateTodayFiles(fileIds)
-      .then((results) => {
-        if (!active) return;
-        const byId = new Map(results.map((result) => [result.fileId, result]));
-        setSnapshot((current) =>
-          current?.state === "ready"
-            ? {
-                ...current,
-                files: current.files.map((file) => {
-                  const result = byId.get(file.id);
-                  return result
-                    ? { ...file, status: result.status, score: result.score }
-                    : file;
-                }),
-              }
-            : current,
-        );
-      })
-      .catch((error) => {
-        if (!active) return;
-        setSnapshot((current) =>
-          current?.state === "ready"
-            ? {
-                ...current,
-                files: current.files.map((file) =>
-                  fileIds.includes(file.id)
-                    ? { ...file, status: "评估失败" as const }
-                    : file,
-                ),
-              }
-            : current,
-        );
-        notifyError(
-          readableError(error, "JEV 价值评估失败，请检查设置和日志。"),
-        );
-      })
-      .finally(() => {
-        fileIds.forEach((id) => evaluatingIds.current.delete(id));
-      });
-    return () => {
-      active = false;
-    };
-  }, [commands, snapshot, view]);
-
-  useEffect(() => {
-    if (
       !commands.queryTodayWorkspace ||
       !snapshot ||
       snapshot.state !== "ready"
     ) {
       return;
     }
-    setWorkspaceLoading(true);
-    setWorkspacePage(null);
-    setSelectedFileIds(new Set());
-    setSelectedDirectoryIds(new Set());
-    let active = true;
-    const timer = window.setTimeout(async () => {
-      setWorkspaceLoading(true);
+    const key = JSON.stringify([view, category, query, sort]);
+    const changed = key !== queryKey.current;
+    queryKey.current = key;
+    if (changed) {
+      setWorkspacePage(null);
       setSelectedFileIds(new Set());
       setSelectedDirectoryIds(new Set());
-      try {
-        const input = workspaceQueryInput(view, category, query, sort);
-        const page = await commands.queryTodayWorkspace?.(input);
-        if (!active || !page) return;
-        setWorkspacePage(page);
-        if (view === "today" && commands.evaluateWorkspaceQuery) {
-          try {
-            const evaluation = await commands.evaluateWorkspaceQuery(
-              page.queryId,
-              "today",
-            );
-            if (active && evaluation?.failed) {
-              notifyError(
-                evaluation.failureMessage ??
-                  `${evaluation.failed} 个文件的 JEV 价值评估失败，请检查设置和日志。`,
-              );
-            }
-            const refreshed = await commands.queryTodayWorkspace?.(input);
-            if (active && refreshed) setWorkspacePage(refreshed);
-          } catch (error) {
-            if (active) {
-              notifyError(
-                readableError(error, "JEV 价值评估失败，请检查设置和日志。"),
-              );
+    }
+    setWorkspaceLoading(true);
+    let active = true;
+    const timer = window.setTimeout(
+      async () => {
+        try {
+          const page = await commands.queryTodayWorkspace!(
+            workspaceQueryInput(view, category, query, sort),
+          );
+          if (!active) return;
+          setWorkspacePage(page);
+          setSelectedDirectoryIds(new Set());
+        } catch (error) {
+          if (active) {
+            notifyError(readableError(error, "无法整理工作文件目录。"));
+          }
+        } finally {
+          if (active) {
+            setWorkspaceLoading(false);
+            if (initialScan.current && view === "today") {
+              initialScan.current = false;
+              void refresh("today");
             }
           }
         }
-      } catch (error) {
-        if (active) {
-          setWorkspacePage(null);
-          notifyError(readableError(error, "无法整理工作文件目录。"));
-        }
-      } finally {
-        if (active) setWorkspaceLoading(false);
-      }
-    }, 120);
+      },
+      query ? 120 : 0,
+    );
     return () => {
       active = false;
       window.clearTimeout(timer);
@@ -672,7 +628,7 @@ export function TodayPage({
       : "正在准备本地 NTFS 索引；你仍可浏览已发现的文件。";
   }
 
-  const visibleFiles = useMemo(() => {
+  const filteredFiles = useMemo(() => {
     if (!snapshot || snapshot.state !== "ready") return [];
     const collator = new Intl.Collator("zh-CN", { sensitivity: "base" });
     const [field, direction] = sort.split("-");
@@ -708,6 +664,34 @@ export function TodayPage({
       });
   }, [category, query, snapshot, sort]);
 
+  const candidates = useMemo(
+    () =>
+      commands.queryTodayWorkspace
+        ? treeCandidates
+        : filteredFiles.filter(
+            (f) =>
+              f.status === "待分析" &&
+              fileCategory(f.canonicalPath) === "documents",
+          ),
+    [commands, treeCandidates, filteredFiles],
+  );
+  const values = useLazyFileValues(
+    commands,
+    jevEnabled && view === "today",
+    assessmentCycle,
+    candidates,
+    notifyError,
+  );
+  const visibleFiles = useMemo(
+    () =>
+      filteredFiles.map((f) => {
+        const value = values.get(assessmentKey(f));
+        return value && view === "today"
+          ? { ...f, status: value.status, score: value.score }
+          : f;
+      }),
+    [filteredFiles, values, view],
+  );
   const allVisibleSelected =
     visibleFiles.length > 0 &&
     visibleFiles.every((file) => selectedFileIds.has(file.id));
@@ -735,7 +719,7 @@ export function TodayPage({
   }
 
   async function manuallyEvaluateSelectedFiles() {
-    if (view !== "recent" || manualEvaluationBusy) return;
+    if (!jevEnabled || view !== "recent" || manualEvaluationBusy) return;
     if (!commands.evaluateTodayFiles) {
       notifyError("当前桌面服务不支持手动价值评估，请更新栖知后重试。");
       return;
@@ -1102,7 +1086,13 @@ export function TodayPage({
             <p className="eyebrow">今日工作空间</p>
             <h1>{view === "today" ? "今天有变动的文件" : "过去的工作文件"}</h1>
           </div>
-          <button className="button secondary" onClick={() => void refresh()}>
+          <button
+            className="button secondary"
+            onClick={() => {
+              setAssessmentCycle((v) => v + 1);
+              void refresh();
+            }}
+          >
             重新检测
           </button>
         </header>
@@ -1152,7 +1142,10 @@ export function TodayPage({
           </button>
           <button
             className="button secondary"
-            onClick={() => void refresh()}
+            onClick={() => {
+              setAssessmentCycle((v) => v + 1);
+              void refresh();
+            }}
             disabled={busy || summaryBusy || manualEvaluationBusy}
           >
             {busy ? "刷新中…" : "刷新列表"}
@@ -1238,20 +1231,11 @@ export function TodayPage({
             <span>{view === "today" ? "今日变动" : "过去 5 天"}</span>
             <span>
               {workspacePage?.totalFileCount ?? visibleFiles.length} 个文件 ·{" "}
-              {view === "today"
-                ? `${
-                    workspacePage
-                      ? workspacePage.entries.reduce(
-                          (total, entry) => total + entry.valueSummary.pending,
-                          0,
-                        )
-                      : visibleFiles.filter(
-                          (file) =>
-                            file.status === "待分析" &&
-                            fileCategory(file.canonicalPath) === "documents",
-                        ).length
-                  } 项评估中 · `
-                : "仅手动评估 · "}
+              {!jevEnabled
+                ? "价值评估未启用 · "
+                : view === "today"
+                  ? "按需评估 · "
+                  : "仅手动评估 · "}
               已选 {selectedFileIds.size + selectedDirectoryIds.size} 项
             </span>
           </div>
@@ -1293,7 +1277,7 @@ export function TodayPage({
               <option value="type-asc">类型：A → Z</option>
               <option value="type-desc">类型：Z → A</option>
             </select>
-            {view === "recent" ? (
+            {view === "recent" && jevEnabled ? (
               <button
                 className="button secondary manual-evaluation-action"
                 disabled={
@@ -1343,7 +1327,15 @@ export function TodayPage({
                 page={workspacePage}
                 selectedDirectoryIds={selectedDirectoryIds}
                 selectedFileIds={selectedFileIds}
-                valueMode={view === "today" ? "automatic" : "manual"}
+                values={values}
+                onCandidates={setTreeCandidates}
+                valueMode={
+                  !jevEnabled
+                    ? "off"
+                    : view === "today"
+                      ? "automatic"
+                      : "manual"
+                }
               />
             ) : (
               <p className="empty">{emptyWorkspaceMessage(view, category)}</p>
@@ -1470,9 +1462,11 @@ export function TodayPage({
                               ? "图片 · 不评估"
                               : "不评估"
                             : file.status === "待分析"
-                              ? view === "today"
-                                ? "评估中"
-                                : "待手动评估"
+                              ? !jevEnabled
+                                ? "未启用"
+                                : view === "today"
+                                  ? "待评估"
+                                  : "待手动评估"
                               : file.status}
                         </button>
                       </td>

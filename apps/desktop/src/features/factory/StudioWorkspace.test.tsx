@@ -104,6 +104,55 @@ it("imports only selected project text, then reads its receipt and source snapsh
   expect(await screen.findByText("source snapshot")).toBeVisible();
 });
 
+it("checks the ZIP limit on selection and keeps the file available after a rejected upload", async () => {
+  const receipt = {
+    agentId: "writer",
+    revision: 1,
+    files: [],
+    sourceFiles: [],
+    skipped: [],
+  };
+  const invoke = vi.fn(async (command: string) => {
+    if (command === "assembly_import_workspace_zip")
+      throw Error("资料修订已变化");
+    return receipt;
+  });
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  const errors: string[] = [];
+  render(
+    <StudioProjectFiles
+      agentId="writer"
+      refresh={async () => {}}
+      act={async (work) => {
+        try {
+          await work();
+        } catch (e) {
+          errors.push((e as Error).message);
+        }
+      }}
+    />,
+  );
+  const chooser = await screen.findByLabelText("选择本机文件或 ZIP");
+  const limit = 50 * 1024 * 1024;
+  const file = new File(["PK"], "素材.ZIP");
+  const read = vi.fn(async () => new Uint8Array([80, 75]).buffer);
+  Object.defineProperty(file, "arrayBuffer", { value: read });
+  Object.defineProperty(file, "size", { value: limit + 1, configurable: true });
+  fireEvent.change(chooser, { target: { files: [file] } });
+  await waitFor(() => expect(errors).toContain("ZIP 压缩包不能超过 50 MiB。"));
+  expect(screen.queryByText("确认上传")).toBeNull();
+  Object.defineProperty(file, "size", { value: limit });
+  fireEvent.change(chooser, { target: { files: [file] } });
+  expect(await screen.findByText("素材.ZIP")).toBeVisible();
+  expect(read).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "确认上传" }));
+  await waitFor(() => expect(errors).toContain("资料修订已变化"));
+  expect(read).toHaveBeenCalledOnce();
+  expect(screen.getByText("素材.ZIP")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "取消选择" }));
+  expect(screen.queryByText("素材.ZIP")).toBeNull();
+});
+
 it("opens a configured assembly service without a factory connection and keeps its errors in that service", async () => {
   const invoke = vi.fn(async (command: string) => {
     if (command === "assembly_get_settings")
@@ -161,7 +210,9 @@ it("creates, edits, configures and archives a studio project", async () => {
     basePackageDigest: null,
   };
   let exists = false;
+  let pickedPackage = false;
   const invoke = vi.fn(async (command: string, args: { input: Input }) => {
+    if (command === "assembly_import_package") return pickedPackage;
     if (command !== "assembly_request") throw Error("unexpected command");
     const input = args.input;
     if (input.operation === "list")
@@ -191,8 +242,6 @@ it("creates, edits, configures and archives a studio project", async () => {
           runtimeNative: { runtime: "codex", available: true },
         },
       };
-    if (input.operation === "importCandidate")
-      return { packageDigest: input.body?.packageDigest };
     throw Error("unexpected operation");
   });
   vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
@@ -261,25 +310,18 @@ it("creates, edits, configures and archives a studio project", async () => {
   );
   fireEvent.click(screen.getByText("版本与候选包"));
   fireEvent.click(button("导入候选包"));
-  fireEvent.change(screen.getByLabelText("候选 ZIP 文件"), {
-    target: {
-      files: [new File(["fixture"], "notes.zip", { type: "application/zip" })],
-    },
-  });
   fireEvent.change(screen.getByLabelText(/封存时的程序包摘要/), {
     target: { value: "a".repeat(64) },
   });
-  fireEvent.click(button("核验并导入"));
+  fireEvent.click(button("选择 ZIP 并核验导入"));
+  await waitFor(() => expect(button("选择 ZIP 并核验导入")).toBeEnabled());
+  expect(screen.queryByText(/已导入智能体包/)).toBeNull();
+  pickedPackage = true;
+  fireEvent.click(button("选择 ZIP 并核验导入"));
   await screen.findByText(/已导入智能体包，可以在生成文件中查看和发布/);
   expect(invoke).toHaveBeenCalledWith(
-    "assembly_request",
-    {
-      input: {
-        operation: "importCandidate",
-        id: "notes",
-        body: { archiveBase64: "Zml4dHVyZQ==", packageDigest: "a".repeat(64) },
-      },
-    },
+    "assembly_import_package",
+    { agentId: "notes", digest: "a".repeat(64) },
     undefined,
   );
   fireEvent.click(screen.getByRole("tab", { name: "智能体管理" }));

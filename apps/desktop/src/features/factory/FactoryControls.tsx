@@ -1,4 +1,8 @@
-import { FeedbackNotice, useFeedback } from "../../components/FeedbackNotice";
+import {
+  FeedbackNotice,
+  useFeedback,
+  type FeedbackReceipt,
+} from "../../components/FeedbackNotice";
 import { ControlIcon } from "../../components/ControlIcon";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { factoryHelpGroups, helpFor, type FactoryHelpId } from "./factory-help";
@@ -165,14 +169,16 @@ export function useAction(onSuccess?: () => void) {
   const notify = useFeedback();
   const [state, setState] = useState({ busy: false, error: false });
   const lock = useRef(false);
-  async function run(action: () => Promise<string | void>) {
+  async function run(action: () => Promise<string | FeedbackReceipt | void>) {
     if (lock.current) return;
     lock.current = true;
     notify(null);
     setState({ busy: true, error: false });
     try {
       const message = await action();
-      if (message) notify(message, "success");
+      if (typeof message === "object")
+        notify(message.message, "success", message.actions);
+      else if (message) notify(message, "success");
       setState({ busy: false, error: false });
       onSuccess?.();
     } catch (error) {

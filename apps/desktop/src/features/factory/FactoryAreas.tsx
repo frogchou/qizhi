@@ -1,3 +1,4 @@
+import { KnowledgeSystems } from "./KnowledgeSystems";
 import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { useFactoryRead, readPath } from "./factory-feed";
 import {
@@ -17,6 +18,7 @@ import { AssemblyReview } from "./AssemblyTrials";
 import {
   bytes,
   stateName,
+  taskStateName,
   when,
   type Activity,
   type Agent,
@@ -122,12 +124,13 @@ export function TaskList({
               <EntryButton
                 key={t.id}
                 title={t.goal}
-                badge={t.state}
                 onClick={() => onTask(t.taskId, t.goal)}
                 meta={[
                   stateName(t.sourceSystem),
                   t.planVersion
-                    ? "计划 v" + t.planVersion
+                    ? (t.state === "planning_failed"
+                        ? "已保存的计划 v"
+                        : "计划 v") + t.planVersion
                     : t.planMode === "direct_answer"
                       ? "直接答复"
                       : null,
@@ -135,7 +138,12 @@ export function TaskList({
                 ]
                   .filter(Boolean)
                   .join(" · ")}
-              />
+              >
+                <Badge
+                  value={t.state}
+                  label={taskStateName(t.state, t.revisionNumber)}
+                />
+              </EntryButton>
             ))}
             {!read.data.items.length && <Empty>没有符合条件的工单</Empty>}
           </div>
@@ -784,12 +792,17 @@ export function Assets({
   revision: number;
   onKnowledge: () => void;
 }) {
-  const list = useList(),
-    read = useFactoryRead<AssetPage>(readPath("assets", list.params), revision);
+  const list = useList();
+  const [update, setUpdate] = useState(0);
+  const stamp = revision + "-" + update;
+  const read = useFactoryRead<AssetPage>(
+    readPath("assets", { ...list.params, area: list.value }),
+    stamp,
+  );
   return (
     <>
       <div className="live-bar">
-        <h3>RAGFlow 知识库</h3>
+        <h3>企业知识库</h3>
         <button type="button" onClick={onKnowledge}>
           打开栖知知识库
         </button>
@@ -797,12 +810,21 @@ export function Assets({
       <ReadNotice read={read} />
       {read.data && (
         <>
-          <Badge value={read.data.connection.status} />
+          {read.data.systems ? (
+            <KnowledgeSystems
+              revision={stamp}
+              selected={list.value}
+              select={list.setValue}
+              refresh={() => setUpdate((v) => v + 1)}
+            />
+          ) : (
+            <Badge value={read.data.connection.status} />
+          )}
           <p className="live-subtle">{read.data.connection.message}</p>
           <Facts
             rows={[
               ["连接检查", when(read.data.connection.observedAt)],
-              ["本厂配置", read.data.connection.configuredCount],
+              ["知识库系统", read.data.systems?.length],
               ["可读取", read.data.connection.visibleCount ?? "未知"],
               [
                 "未能读取的数据集",
@@ -813,7 +835,11 @@ export function Assets({
               ["任务会话", read.data.metrics.sessionCount],
             ]}
           />
-          <h3>数据集</h3>
+          <h3>
+            {read.data.systems?.find((s) => s.id === list.value)?.name ??
+              "全部系统"}{" "}
+            · 知识库目录
+          </h3>
           <div className="live-list">
             {read.data.items.map((s) => (
               <article className="live-card" key={s.id}>
@@ -821,7 +847,11 @@ export function Assets({
                 <small>{s.id}</small>
                 <Facts
                   rows={[
-                    ["中台检索", s.configured ? "已选用" : "未选用"],
+                    [
+                      "所属系统",
+                      read.data?.systems?.find((sys) => sys.id === s.systemId)
+                        ?.name ?? "RAGFlow",
+                    ],
                     ["文档", s.documentCount ?? "未返回"],
                     ["分块", s.chunkCount ?? "未返回"],
                   ]}
@@ -831,7 +861,7 @@ export function Assets({
             {!read.data.items.length && (
               <Empty>
                 {read.data.connection.status === "connected"
-                  ? "RAGFlow 没有返回数据集"
+                  ? "暂无可用知识库"
                   : "知识库目录暂时不可用"}
               </Empty>
             )}

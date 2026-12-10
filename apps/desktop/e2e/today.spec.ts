@@ -62,6 +62,8 @@ test.beforeEach(async ({ page }) => {
             available: true,
             message: "本地 NTFS 索引服务已连接。",
           });
+        if (command === "get_jev_evaluation_enabled")
+          return Promise.resolve(true);
         if (command === "get_settings") return Promise.resolve([]);
         if (command === "get_summary_settings")
           return Promise.resolve({

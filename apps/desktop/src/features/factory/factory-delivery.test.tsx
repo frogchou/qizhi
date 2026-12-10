@@ -76,7 +76,7 @@ function detail(): TaskDetail {
 }
 function show(
   value: TaskDetail,
-  tab: "delivery" | "quality" | "monitor" = "delivery",
+  tab: "delivery" | "quality" | "monitor" | "plan" = "delivery",
 ) {
   return render(
     <FactoryTaskDetail
@@ -109,6 +109,47 @@ afterEach(() => {
 });
 
 describe("factory delivery", () => {
+  it("separates a failed revision from its previously compiled plan and nodes", () => {
+    const value = detail();
+    value.task.state = "planning_failed";
+    value.task.revision_number = 3;
+    value.task.current_plan_version = 1;
+    value.plans = value.plans.filter((plan) => plan.version === 1);
+    value.revisions = [
+      {
+        id: "rev3",
+        revisionNumber: 3,
+        decision: "amend",
+        message: "重做",
+        inputIds: [],
+        reviewId: null,
+        planVersion: null,
+        createdAt: timestamp,
+      },
+    ];
+    show(value, "plan");
+    expect(screen.getByText("第 3 次修订规划失败")).toBeVisible();
+    expect(screen.getByText("第 3 次修订未生成新计划。")).toBeVisible();
+    expect(
+      screen.getByRole("heading", { name: "历史计划 v1 · 已编排" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("heading", { name: "计划 v1 的节点与依赖" }),
+    ).toBeVisible();
+  });
+  it.each([0, undefined])(
+    "keeps initial or unnumbered planning failure labels (%s)",
+    (revision) => {
+      const value = detail();
+      value.task.state = "planning_failed";
+      value.task.revision_number = revision;
+      value.plans = [];
+      show(value, "plan");
+      expect(screen.getByText("规划失败")).toBeVisible();
+      expect(screen.queryByText(/次修订规划失败/)).toBeNull();
+      expect(screen.getByText("尚无已保存的编排计划")).toBeVisible();
+    },
+  );
   it("labels candidate work inside a dedicated test transaction without a production task shortcut", () => {
     const value = detail();
     value.workOrderKind = "transaction";
@@ -388,7 +429,12 @@ describe("factory delivery", () => {
       artifact("json", "requested-data.json"),
       artifact("old", "旧版.pptx"),
     ];
-    const download = vi.spyOn(factoryApi, "download").mockResolvedValue(true);
+    const download = vi
+      .spyOn(factoryApi, "download")
+      .mockResolvedValue({ id: "saved-copy", fileName: "另存副本.json" });
+    const open = vi
+      .spyOn(factoryApi, "openDownload")
+      .mockResolvedValue(undefined);
     show(value);
     expect(
       screen.getByRole("heading", { name: "两份文件的结论" }),
@@ -404,7 +450,30 @@ describe("factory delivery", () => {
       screen.queryByRole("button", { name: "下载 旧版.pptx" }),
     ).not.toBeInTheDocument();
     fireEvent.click(json);
-    expect(await screen.findByText("已保存 requested-data.json")).toBeVisible();
+    expect(await screen.findByText("已保存 另存副本.json")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "打开文件" }));
+    expect(open).toHaveBeenCalledWith("saved-copy", "open");
+    fireEvent.click(screen.getByRole("button", { name: "打开文件夹" }));
+    expect(open).toHaveBeenCalledWith("saved-copy", "reveal");
+    open.mockRejectedValueOnce("文件已移动或删除。");
+    fireEvent.click(screen.getByRole("button", { name: "打开文件" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "文件已移动或删除。",
+    );
+    download.mockResolvedValueOnce(null);
+    fireEvent.click(json);
+    expect(await screen.findByText("已取消保存")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "打开文件" }),
+    ).not.toBeInTheDocument();
+    download.mockResolvedValueOnce(true);
+    fireEvent.click(json);
+    expect(
+      await screen.findByText("已开始下载 requested-data.json"),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "打开文件夹" }),
+    ).not.toBeInTheDocument();
     expect(download).toHaveBeenCalledWith(
       "readme-analysis",
       "json",

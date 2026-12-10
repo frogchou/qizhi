@@ -1,6 +1,6 @@
 import { useFeedback } from "../../components/FeedbackNotice";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import ReactMarkdown from "react-markdown";
+import { CodexReply, prepareReply, type ReplyFiles } from "./CodexReply";
 
 import { AutoGrowTextarea } from "../../components/AutoGrowTextarea";
 import type {
@@ -13,6 +13,7 @@ import { CodexPendingMaterials } from "./CodexPendingMaterials";
 
 export function CodexConversation({
   history,
+  files,
   liveTurnId,
   livePrompt,
   liveAnswer,
@@ -29,6 +30,7 @@ export function CodexConversation({
   attachingBasket = false,
 }: {
   history: CodexConversationHistory | null;
+  files: ReplyFiles;
   liveTurnId?: string | null;
   livePrompt: string;
   liveAnswer: string;
@@ -161,7 +163,7 @@ export function CodexConversation({
                 <div className="codex-assistant-message" key={message.id}>
                   <div className="codex-avatar">✦</div>
                   <div className="codex-markdown">
-                    <ReactMarkdown>{message.markdown}</ReactMarkdown>
+                    <CodexReply text={message.markdown} files={files} />
                     {turn.processItems.length ? (
                       <details className="codex-process">
                         <summary>
@@ -178,7 +180,9 @@ export function CodexConversation({
                     <div className="codex-message-actions assistant">
                       <button
                         type="button"
-                        onClick={() => void copy(message.markdown)}
+                        onClick={() =>
+                          void copy(prepareReply(message.markdown).copy)
+                        }
                       >
                         复制
                       </button>
@@ -210,7 +214,7 @@ export function CodexConversation({
           <div className="codex-assistant-message">
             <div className="codex-avatar">✦</div>
             <div className="codex-markdown">
-              <ReactMarkdown>{liveAnswer || "正在思考…"}</ReactMarkdown>
+              <CodexReply text={liveAnswer || "正在思考…"} files={files} />
               {processEvents.length ? (
                 <details className="codex-process">
                   <summary>思考与执行过程（{processEvents.length}）</summary>

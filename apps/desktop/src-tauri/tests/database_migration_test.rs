@@ -30,7 +30,7 @@ fn migrates_a_fresh_database_and_upserts_one_file_identity() {
     repository.upsert(&record).expect("first upsert succeeds");
     repository.upsert(&record).expect("second upsert succeeds");
 
-    assert_eq!(database.schema_version().expect("schema version reads"), 18);
+    assert_eq!(database.schema_version().expect("schema version reads"), 19);
     assert_eq!(repository.count().expect("record count reads"), 1);
 
     let _ = std::fs::remove_file(path);
@@ -75,7 +75,7 @@ fn migrates_existing_database_to_the_ntfs_index_schema() {
     let path = temporary_database_path("ntfs-index");
     let database = Database::open(&path).expect("database opens");
 
-    assert_eq!(database.schema_version().expect("schema version"), 18);
+    assert_eq!(database.schema_version().expect("schema version"), 19);
 
     drop(database);
     let _ = std::fs::remove_file(path);
@@ -97,7 +97,7 @@ fn upgrading_from_17_keeps_the_factory_connection_and_starts_assembly_unconfigur
     drop(conn);
 
     let upgraded = Database::open(&path).unwrap();
-    assert_eq!(upgraded.schema_version().unwrap(), 18);
+    assert_eq!(upgraded.schema_version().unwrap(), 19);
     let conn = rusqlite::Connection::open(&path).unwrap();
     let (endpoint, reference, assembly_rows): (String, String, i64) = conn
         .query_row(
@@ -174,5 +174,28 @@ fn basket_upgrade_preserves_existing_codex_handoffs_and_foreign_keys() {
         .unwrap();
     assert_eq!(references, 0);
     drop(reopened);
-    assert_eq!(Database::open(&path).unwrap().schema_version().unwrap(), 18);
+    assert_eq!(Database::open(&path).unwrap().schema_version().unwrap(), 19);
+}
+
+#[test]
+fn jev_defaults_follow_existing_credentials_and_the_opt_out_survives_restart() {
+    use qizhi_desktop_lib::contracts::MaskedServiceConfig;
+    let path = temporary_database_path("jev-enabled");
+    let db = Database::open(&path).unwrap();
+    assert!(!db.jev_value_policy().enabled().unwrap());
+    db.configs()
+        .save(&MaskedServiceConfig {
+            service: "jev".into(),
+            endpoint: "https://example.org".into(),
+            api_key_mask: "****".into(),
+            credential_reference: "jev-key".into(),
+        })
+        .unwrap();
+    assert!(db.jev_value_policy().enabled().unwrap());
+    db.jev_value_policy().set_enabled(false).unwrap();
+    drop(db);
+    let db = Database::open(&path).unwrap();
+    assert!(!db.jev_value_policy().enabled().unwrap());
+    db.jev_value_policy().set_enabled(true).unwrap();
+    assert!(db.jev_value_policy().enabled().unwrap());
 }

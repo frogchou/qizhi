@@ -697,19 +697,25 @@ export const factoryApi = {
           idempotencyKey,
         );
   },
+  openDownload(id: string, action: "open" | "reveal") {
+    return invoke<void>("factory_open_download", { id, action });
+  },
   async download(
     taskId: string,
     artifactId: string,
     fileName: string,
-  ): Promise<boolean> {
+  ): Promise<boolean | { id: string; fileName: string } | null> {
     if (!safeFactoryId(taskId) || !safeFactoryId(artifactId))
       throw new Error(invalidRoute);
     if (isDesktop())
-      return invoke<boolean>("factory_download", {
-        taskId,
-        artifactId,
-        fileName,
-      });
+      return invoke<{ id: string; fileName: string } | null>(
+        "factory_download",
+        {
+          taskId,
+          artifactId,
+          fileName,
+        },
+      );
     const path = `/v1/tasks/${taskId}/artifacts/${artifactId}`;
     const blob = await browserFetch(
       "GET",

@@ -1,3 +1,40 @@
+.codex-reply-file {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid #cdded7;
+  border-radius: 8px;
+  background: #f4f9f6;
+  vertical-align: middle;
+}
+.codex-reply-file strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.codex-reply-file-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.codex-reply-file button {
+  border: 0;
+  padding: 3px 0;
+  background: transparent;
+  color: #146951;
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.codex-reply-file small {
+  color: #5c6863;
+}
+
 .artifact-actions {
   display: flex;
   gap: 7px;

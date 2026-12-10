@@ -21,6 +21,7 @@ export type FactoryReadPath =
   | Resources
   | `${Assembly}/${string}`
   | `${Resources}/${"mcp" | "skill"}/${string}/${string}`
+  | "/v1/factory/knowledge-systems"
   | "/v1/factory/overview"
   | `/v1/factory/agents/${string}/status`
   | `/v1/factory/agents/${string}/versions/${string}/upgrade`
@@ -39,6 +40,7 @@ export type FactoryWritePath =
   | `${Assembly}/${string}/workspace/${"read" | "import"}`
   | `${Resources}/${"mcp" | "skill"}/${string}/${string}/state`
   | "/v1/tasks"
+  | "/v1/factory/knowledge-systems"
   | "/v1/factory/releases"
   | `/v1/factory/agents/${string}/delete`
   | `/v1/tasks/${string}/${"review" | "stop" | "approve"}`
@@ -169,7 +171,7 @@ export function validFactoryRoute(
     );
   }
   if (method === "GET" && group === "factory" && length === 2) {
-    if (a === "overview") return mark < 0;
+    if (a === "overview" || a === "knowledge-systems") return mark < 0;
     return (
       (a === "changes" || factoryCollections.some((name) => name === a)) &&
       (mark < 0 || validQuery(a, path.slice(mark + 1)))
@@ -200,7 +202,7 @@ export function validFactoryRoute(
   if (group === "task-inputs") return length === 2 && a === "uploads";
   if (group === "factory") {
     return (
-      (length === 2 && a === "releases") ||
+      (length === 2 && (a === "releases" || a === "knowledge-systems")) ||
       (length === 4 && a === "agents" && safeFactoryId(b) && c === "delete") ||
       (length === 6 &&
         a === "agents" &&

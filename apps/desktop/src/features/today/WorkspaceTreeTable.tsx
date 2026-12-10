@@ -1,3 +1,5 @@
+import { assessmentKey, type AssessmentFile } from "./useLazyFileValues";
+import type { FileValueResult, WorkspaceValueSummary } from "../../lib/tauri";
 import { type FeedbackTone } from "../../components/FeedbackNotice";
 import {
   useEffect,
@@ -73,8 +75,9 @@ function flattenLoadedRows(
 
 function aggregateValue(
   entry: WorkspaceEntry,
-  valueMode: "automatic" | "manual",
+  valueMode: "automatic" | "manual" | "off",
 ) {
+  if (valueMode === "off") return "未启用";
   const value = entry.valueSummary;
   if (value.pending === entry.fileCount) {
     return `${value.pending} 项${valueMode === "manual" ? "待手动评估" : "待评估"}`;
@@ -133,7 +136,10 @@ function isImage(path: string) {
   return IMAGE_EXTENSIONS.has(extension(path));
 }
 
-function fileValue(entry: WorkspaceEntry, valueMode: "automatic" | "manual") {
+function fileValue(
+  entry: WorkspaceEntry,
+  valueMode: "automatic" | "manual" | "off",
+) {
   if (isImage(entry.canonicalPath)) {
     return { label: "图片 · 不评估", className: "status-unsupported" };
   }
@@ -153,7 +159,12 @@ function fileValue(entry: WorkspaceEntry, valueMode: "automatic" | "manual") {
     return { label: "无法解析", className: "status-unsupported" };
   }
   return {
-    label: valueMode === "manual" ? "待手动评估" : "评估中",
+    label:
+      valueMode === "off"
+        ? "未启用"
+        : valueMode === "manual"
+          ? "待手动评估"
+          : "待评估",
     className: "status-pending",
   };
 }
@@ -201,6 +212,8 @@ export function WorkspaceTreeTable({
   onUploadFile,
   onNotice,
   valueMode,
+  values,
+  onCandidates,
 }: {
   commands: QizhiCommands;
   page: WorkspacePage;
@@ -213,7 +226,9 @@ export function WorkspaceTreeTable({
   onOpenFile: (id: number) => void;
   onUploadFile: (id: number) => void;
   onNotice: (message: string, tone?: FeedbackTone) => void;
-  valueMode: "automatic" | "manual";
+  valueMode: "automatic" | "manual" | "off";
+  values: ReadonlyMap<string, FileValueResult>;
+  onCandidates: (files: AssessmentFile[]) => void;
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [children, setChildren] = useState<Map<string, WorkspaceEntry[]>>(
@@ -236,6 +251,50 @@ export function WorkspaceTreeTable({
     () => new Map(allLoadedRows.map((row) => [row.id, row.parentId])),
     [allLoadedRows],
   );
+
+  useEffect(() => {
+    onCandidates(
+      rows.flatMap((row) =>
+        row.kind === "file" &&
+        row.fileId !== null &&
+        row.valueSummary.pending &&
+        isDocument(row.canonicalPath)
+          ? [{ id: row.fileId, modifiedAtUtcMs: row.modifiedAtUtcMs }]
+          : [],
+      ),
+    );
+    return () => onCandidates([]);
+  }, [rows, onCandidates]);
+  const summaries = useMemo(() => {
+    const updated = new Map<string, WorkspaceValueSummary>();
+    const byId = new Map(allLoadedRows.map((r) => [r.id, r]));
+    for (const row of allLoadedRows) {
+      if (row.fileId === null || !row.valueSummary.pending) continue;
+      const value = values.get(
+        assessmentKey({ id: row.fileId, modifiedAtUtcMs: row.modifiedAtUtcMs }),
+      );
+      if (!value) continue;
+      const key = {
+        有价值: "valuable",
+        低价值: "notValuable",
+        无法解析: "unsupported",
+        评估失败: "failed",
+        待分析: "pending",
+      }[value.status] as keyof WorkspaceValueSummary;
+      if (!key || key === "pending") continue;
+      let item: TreeRow | undefined = row;
+      while (item) {
+        const summary = updated.get(item.id) ?? { ...item.valueSummary };
+        if (summary.pending > 0) {
+          summary.pending--;
+          summary[key]++;
+        }
+        updated.set(item.id, summary);
+        item = item.parentId ? byId.get(item.parentId) : undefined;
+      }
+    }
+    return updated;
+  }, [values, allLoadedRows]);
 
   function coveredBySelectedDirectory(row: TreeRow) {
     let parent = row.parentId;
@@ -370,13 +429,17 @@ export function WorkspaceTreeTable({
             <th scope="col">修改时间</th>
             <th scope="col">来源</th>
             <th scope="col">
-              {valueMode === "automatic" ? "价值评估" : "手动评估"}
+              {valueMode === "manual" ? "手动评估" : "价值评估"}
             </th>
             <th scope="col">操作</th>
           </tr>
         </thead>
         <tbody>
-          {rows.map((entry) => {
+          {rows.map((row) => {
+            const entry = {
+              ...row,
+              valueSummary: summaries.get(row.id) ?? row.valueSummary,
+            };
             const isDirectory = entry.kind === "directory";
             const fileId = entry.fileId;
             const value = fileValue(entry, valueMode);

@@ -3054,8 +3054,9 @@ dependencies = [
 
 [[package]]
 name = "qizhi_desktop"
-version = "0.1.30"
+version = "0.1.36"
 dependencies = [
+ "base64 0.23.1",
  "chrono",
  "core-foundation-sys",
  "futures-util",
@@ -3076,6 +3077,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "unicase",
  "unicode-normalization",
  "url",

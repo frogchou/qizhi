@@ -1,18 +1,22 @@
-import { invoke } from "@tauri-apps/api/core";
 import { ControlIcon } from "../../components/ControlIcon";
 import { useCallback, useEffect, useState } from "react";
 import {
   prepareProjectFiles,
   type SkippedFile,
-  type ArchiveEntry,
 } from "./assembly-project-files";
-import { studioRequest } from "./studio-client";
+import {
+  importStudioWorkspaceZip,
+  maxStudioZipBytes,
+  studioRequest,
+} from "./studio-client";
 
 type WorkspaceFile = {
   path: string;
   content: string;
   bytes: number;
   sha256: string;
+  binary?: boolean;
+  truncated?: boolean;
 };
 type Workspace = {
   agentId: string;
@@ -22,6 +26,7 @@ type Workspace = {
   skipped: SkippedFile[];
 };
 type PendingFile = { path: string; content: string };
+type Selection = { zip: File } | { files: PendingFile[] };
 export type PendingUpload = { upload: () => Promise<number> };
 type Props = {
   agentId: string;
@@ -37,6 +42,8 @@ function checked(value: Workspace, id: string) {
     file &&
     typeof file.path === "string" &&
     typeof file.content === "string" &&
+    (file.binary === undefined || typeof file.binary === "boolean") &&
+    (file.truncated === undefined || typeof file.truncated === "boolean") &&
     Number.isSafeInteger(file.bytes) &&
     file.bytes >= 0 &&
     /^[\da-f]{64}$/i.test(file.sha256);
@@ -61,7 +68,12 @@ export function StudioProjectFiles({
   act,
 }: Props) {
   const [workspace, setWorkspace] = useState<Workspace>();
-  const [pending, setPending] = useState<PendingFile[]>([]);
+  const [pending, setPending] = useState<Selection>();
+  const pendingPaths =
+    pending &&
+    ("zip" in pending
+      ? [pending.zip.name]
+      : pending.files.map((file) => file.path));
   const [skipped, setSkipped] = useState<SkippedFile[]>([]);
   const [preview, setPreview] = useState<WorkspaceFile>();
 
@@ -90,14 +102,21 @@ export function StudioProjectFiles({
   }, [agentId, basePackageDigest, revision, attempt]);
 
   const upload = useCallback(async () => {
-    if (!workspace || !pending.length) throw Error("请重新选择资料。");
-    const result = await studioRequest<Workspace>({
-      operation: "importWorkspace",
-      id: agentId,
-      body: { revision: workspace.revision, files: pending },
-    });
+    if (!workspace || !pending) throw Error("请重新选择资料。");
+    const result =
+      "zip" in pending
+        ? await importStudioWorkspaceZip<Workspace>(
+            agentId,
+            workspace.revision,
+            pending.zip,
+          )
+        : await studioRequest<Workspace>({
+            operation: "importWorkspace",
+            id: agentId,
+            body: { revision: workspace.revision, files: pending.files },
+          });
     setWorkspace(checked(result, agentId));
-    setPending([]);
+    setPending(undefined);
     setSkipped((old) => [...old, ...(result.skipped ?? [])]);
     setPreview(undefined);
     await refresh();
@@ -109,28 +128,26 @@ export function StudioProjectFiles({
     return result.revision;
   }, [workspace, pending, agentId, refresh, basePackageDigest, revision]);
   useEffect(() => {
-    onPendingFiles?.(pending.length ? { upload } : undefined);
+    onPendingFiles?.(pending ? { upload } : undefined);
     return () => onPendingFiles?.(undefined);
-  }, [pending.length, onPendingFiles, upload]);
+  }, [pending, onPendingFiles, upload]);
 
   async function select(files: File[]) {
     if (!files.length || !workspace) return;
-    const current = workspace.files.map((v) => ({
-      path: "inputs/" + v.path,
-      kind: "input" as const,
-      bytes: v.bytes,
-      sha256: v.sha256,
-    }));
-    setPending([]);
+    setPending(undefined);
     setSkipped([]);
-    const result = await prepareProjectFiles(files, current, {
-      unzip: async (file) =>
-        invoke<ArchiveEntry[]>(
-          "assembly_unpack_zip",
-          new Uint8Array(await file.arrayBuffer()),
-        ),
-    });
-    setPending(result.files);
+    const zip = files.find((file) => /\.zip$/i.test(file.name));
+    if (zip) {
+      if (files.length !== 1 || zip.webkitRelativePath)
+        throw Error("请单独选择一个 ZIP 上传，再选择其他文件或文件夹。");
+      if (zip.size === 0) throw Error("ZIP 是空文件，请重新选择。");
+      if (zip.size > maxStudioZipBytes)
+        throw Error("ZIP 压缩包不能超过 50 MiB。");
+      setPending({ zip });
+      return;
+    }
+    const result = await prepareProjectFiles(files, [], true);
+    if (result.files.length) setPending({ files: result.files });
     setSkipped(result.skipped);
   }
   function choose(event: React.ChangeEvent<HTMLInputElement>) {
@@ -145,8 +162,8 @@ export function StudioProjectFiles({
       aria-label="智能体参考资料"
     >
       <p>
-        选择 SKILL.md、文件夹或 ZIP。助手会读取流程、引用文档和脚本。ZIP
-        将自动解压。
+        选择 SKILL.md、文本文件夹或一个 ZIP。装配平台解压
+        ZIP，保留脚本、图片等资料的原始内容和相对路径。
       </p>
       {error && <p role="alert">{error}</p>}
       {!workspace && !error && <p role="status">正在读取资料…</p>}
@@ -165,7 +182,7 @@ export function StudioProjectFiles({
                 <input
                   type="file"
                   multiple
-                  aria-label="选择本机文本文件"
+                  aria-label="选择本机文件或 ZIP"
                   onChange={choose}
                 />
               </label>
@@ -184,7 +201,8 @@ export function StudioProjectFiles({
               </label>
             </div>
             <small>
-              UTF-8 文本 · 最多 32 个文件 · 单个 64 KiB · 共 192 KiB
+              ZIP 最大 50 MiB；直接选择 UTF-8 文本时，每次最多 32 个，单个 64
+              KiB，合计 192 KiB。
             </small>
           </div>
           {!!skipped.length && (
@@ -199,22 +217,22 @@ export function StudioProjectFiles({
               </ul>
             </details>
           )}
-          {!!pending.length && (
+          {pendingPaths && (
             <div>
               <p role="note">
                 脚本和配置可随智能体明文保存，持包者可读取密钥。请仅上传必要文件。
               </p>
               <p>
-                待上传 {pending.length}{" "}
+                待上传 {pendingPaths.length}{" "}
                 个文件，发送消息时一并上传，替换同路径资料。
               </p>
               <ul>
-                {pending.map((v) => (
-                  <li key={v.path}>
-                    {skill(v.path) && (
+                {pendingPaths.map((path) => (
+                  <li key={path}>
+                    {skill(path) && (
                       <span className="studio-skill-mark">Skill</span>
                     )}
-                    {v.path}
+                    {path}
                   </li>
                 ))}
               </ul>
@@ -228,7 +246,10 @@ export function StudioProjectFiles({
               >
                 确认上传
               </button>{" "}
-              <button className="ui-action" onClick={() => setPending([])}>
+              <button
+                className="ui-action"
+                onClick={() => setPending(undefined)}
+              >
                 取消选择
               </button>
             </div>
@@ -274,9 +295,18 @@ export function StudioProjectFiles({
           {preview && (
             <section aria-label="文件预览">
               <h4>{preview.path}</h4>
-              <pre className="assembly-code" tabIndex={0}>
-                {preview.content || "空文件"}
-              </pre>
+              {preview.binary ? (
+                <p>二进制文件已保存，共 {preview.bytes} 字节。</p>
+              ) : (
+                <>
+                  {preview.truncated && (
+                    <p>以下为部分文本预览，完整文件已保存。</p>
+                  )}
+                  <pre className="assembly-code" tabIndex={0}>
+                    {preview.content || "空文件"}
+                  </pre>
+                </>
+              )}
             </section>
           )}
         </>

@@ -13,6 +13,22 @@ impl JevValuePolicyRepository {
         Self { database }
     }
 
+    pub fn enabled(&self) -> Result<bool, AppError> {
+        self.database.with_connection(|c| c.query_row(
+            "SELECT coalesce(evaluation_enabled,1) AND EXISTS(SELECT 1 FROM app_config WHERE service='jev' AND trim(endpoint)<>'' AND trim(credential_reference)<>'' AND trim(api_key_mask)<>'') FROM jev_value_policy WHERE id=1",
+            [], |r| r.get(0)))
+    }
+
+    pub fn set_enabled(&self, enabled: bool) -> Result<(), AppError> {
+        self.database.with_transaction(|tx| {
+            tx.execute(
+                "UPDATE jev_value_policy SET evaluation_enabled=?1 WHERE id=1",
+                [enabled],
+            )?;
+            Ok(())
+        })
+    }
+
     pub fn get(&self) -> Result<JevValuePolicy, AppError> {
         self.database.with_connection(|connection| {
             connection.query_row(

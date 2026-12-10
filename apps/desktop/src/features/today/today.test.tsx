@@ -1,5 +1,11 @@
 import { render } from "../../test/render";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { QizhiCommands, TodaySnapshot } from "../../lib/tauri";
@@ -23,6 +29,7 @@ const readySnapshot: TodaySnapshot = {
 function commands(snapshot: TodaySnapshot = readySnapshot): QizhiCommands {
   return {
     getSettings: vi.fn().mockResolvedValue([]),
+    getJevEvaluationEnabled: vi.fn().mockResolvedValue(true),
     saveSettings: vi.fn(),
     testServiceConnection: vi.fn(),
     pickFolder: vi.fn(),
@@ -957,7 +964,7 @@ describe("TodayPage", () => {
       />,
     );
 
-    expect(await screen.findByRole("button", { name: "评估中" })).toHaveClass(
+    expect(await screen.findByRole("button", { name: "待评估" })).toHaveClass(
       "status-pending",
     );
     expect(screen.getByRole("button", { name: "有价值" })).toHaveClass(
@@ -979,7 +986,7 @@ describe("TodayPage", () => {
     const client = commands();
     render(<TodayPage commands={client} />);
     expect(await screen.findByText("周报.docx")).toBeInTheDocument();
-    expect(screen.getByText("评估中")).toBeInTheDocument();
+    expect(screen.getByText("待评估")).toBeInTheDocument();
     expect(screen.getByText("本机文件")).toBeInTheDocument();
     expect(
       screen.getByRole("columnheader", { name: "文件名" }),
@@ -1450,4 +1457,85 @@ describe("TodayPage", () => {
       ),
     ).toBeInTheDocument();
   });
+});
+
+it("keeps the cached workspace usable while both the new scan and JEV are pending", async () => {
+  const client = commands();
+  client.refreshToday = vi.fn(() => new Promise<TodaySnapshot>(() => {}));
+  client.queryTodayWorkspace = vi.fn().mockResolvedValue({
+    queryId: "cached",
+    totalFileCount: 1,
+    nextCursor: null,
+    entries: [
+      {
+        id: "file-7",
+        kind: "file",
+        fileId: 7,
+        name: "周报.docx",
+        canonicalPath: readySnapshot.files[0].canonicalPath,
+        modifiedAtUtcMs: 1,
+        sizeBytes: 10,
+        source: "NTFS",
+        fileCount: 1,
+        childDirectoryCount: 0,
+        hasChildren: false,
+        valueSummary: {
+          pending: 1,
+          valuable: 0,
+          notValuable: 0,
+          failed: 0,
+          unsupported: 0,
+        },
+      },
+    ],
+  });
+  client.evaluateTodayFiles = vi.fn(() => new Promise<never>(() => {}));
+  render(<TodayPage commands={client} />);
+  expect(await screen.findByText("周报.docx")).toBeVisible();
+  expect(client.evaluateTodayFiles).not.toHaveBeenCalled();
+  await waitFor(() =>
+    expect(client.evaluateTodayFiles).toHaveBeenCalledWith([7]),
+  );
+  expect(screen.getByText("周报.docx")).toBeVisible();
+  expect(client.queryTodayWorkspace).toHaveBeenCalledTimes(1);
+});
+
+it("pauses additional batches after a JEV outage and retries on refresh", async () => {
+  const files = Array.from({ length: 9 }, (_, index) => ({
+    ...readySnapshot.files[0],
+    id: index + 1,
+    canonicalPath: `D:\\工作\\周报-${index + 1}.docx`,
+  }));
+  const client = commands({ ...readySnapshot, files });
+  const evaluate = vi
+    .fn()
+    .mockRejectedValueOnce("JEV 服务暂时离线")
+    .mockImplementation(async (ids: number[]) =>
+      ids.map((fileId) => ({ fileId, status: "有价值", score: 4 })),
+    );
+  client.evaluateTodayFiles = evaluate;
+  render(<TodayPage commands={client} />);
+  expect(await screen.findByText("JEV 服务暂时离线")).toBeVisible();
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 160));
+  });
+  expect(evaluate).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("周报-9.docx")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "刷新列表" }));
+  await waitFor(() => expect(evaluate).toHaveBeenCalledTimes(3));
+  expect(evaluate.mock.calls[2][0]).toHaveLength(1);
+  await waitFor(() => expect(screen.getAllByText("有价值")).toHaveLength(9));
+});
+
+it("shows new files when JEV is disabled without submitting content", async () => {
+  const client = commands();
+  client.getJevEvaluationEnabled = vi.fn().mockResolvedValue(false);
+  client.evaluateTodayFiles = vi.fn();
+  render(<TodayPage commands={client} />);
+  expect(await screen.findByText("周报.docx")).toBeVisible();
+  expect(await screen.findByText("未启用")).toBeVisible();
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 160));
+  });
+  expect(client.evaluateTodayFiles).not.toHaveBeenCalled();
 });

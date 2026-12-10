@@ -62,6 +62,7 @@ export type Task = {
   sourceSystem: string;
   acceptanceMode: string;
   planVersion: number | null;
+  revisionNumber?: number;
   planMode?: string | null;
   planSummary?: string | null;
   createdAt: string;
@@ -135,6 +136,8 @@ export type Source = {
   lastReceivedAt: string | null;
 };
 export type Dataset = {
+  systemId?: string;
+  description?: string;
   id: string;
   name: string;
   configured: boolean;
@@ -142,6 +145,7 @@ export type Dataset = {
   chunkCount: number | null;
 };
 export type AssetPage = Omit<Page<Dataset>, "total"> & {
+  systems?: { id: string; name: string }[];
   total: number | null;
   connection: {
     status: string;
@@ -545,6 +549,13 @@ const states: Record<string, string> = {
 };
 export const stateName = (value?: string | null) =>
   value ? (states[value] ?? value) : "未记录";
+export function taskStateName(state: string, revision = 0) {
+  return state === "planning_failed" &&
+    Number.isSafeInteger(revision) &&
+    revision > 0
+    ? "第 " + revision + " 次修订规划失败"
+    : stateName(state);
+}
 export function statusTone(
   value: string,
 ): "working" | "review" | "blocked" | "done" | "idle" {

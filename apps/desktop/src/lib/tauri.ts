@@ -164,6 +164,8 @@ export interface QizhiCommands {
     queryId: string,
     scope: "today" | "recent",
   ): Promise<WorkspaceEvaluationOutput>;
+  getJevEvaluationEnabled?(): Promise<boolean>;
+  setJevEvaluationEnabled?(enabled: boolean): Promise<boolean>;
   getJevValuePolicy?(): Promise<JevValuePolicy>;
   saveJevValuePolicy?(input: JevValuePolicy): Promise<JevValuePolicy>;
   getSummarySettings?(): Promise<SummarySettings>;
@@ -978,6 +980,9 @@ export const tauriCommands: QizhiCommands = {
     invoke("open_today_workspace_directory", { queryId, directoryId }),
   evaluateWorkspaceQuery: (queryId, scope) =>
     invoke("evaluate_workspace_query", { queryId, scope }),
+  getJevEvaluationEnabled: () => invoke("get_jev_evaluation_enabled"),
+  setJevEvaluationEnabled: (enabled) =>
+    invoke("set_jev_evaluation_enabled", { enabled }),
   getJevValuePolicy: () => invoke("get_jev_value_policy"),
   saveJevValuePolicy: (input) => invoke("save_jev_value_policy", { input }),
   getSummarySettings: () => invoke("get_summary_settings"),

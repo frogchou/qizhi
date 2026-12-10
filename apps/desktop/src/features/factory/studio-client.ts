@@ -46,7 +46,6 @@ export type StudioOperation =
   | "list"
   | "agentDetail"
   | "contract"
-  | "importCandidate"
   | "workspace"
   | "candidateFiles"
   | "candidateFile"
@@ -125,6 +124,29 @@ export function testStudioConnection(input: FactorySettingsInput) {
 
 export function studioRequest<T = unknown>(input: Request): Promise<T> {
   return invoke<T>("assembly_request", { input });
+}
+
+export const maxStudioZipBytes = 50 * 1024 * 1024;
+
+export async function importStudioWorkspaceZip<T>(
+  agentId: string,
+  revision: number,
+  file: File,
+): Promise<T> {
+  return invoke<T>(
+    "assembly_import_workspace_zip",
+    new Uint8Array(await file.arrayBuffer()),
+    {
+      headers: {
+        "x-studio-agent": agentId,
+        "x-studio-revision": String(revision),
+      },
+    },
+  );
+}
+
+export function importStudioPackage(agentId: string, digest: string) {
+  return invoke<boolean>("assembly_import_package", { agentId, digest });
 }
 
 export function exportStudioPackage(agentId: string, digest: string) {

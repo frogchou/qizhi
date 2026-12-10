@@ -33,33 +33,10 @@ function stored(path: string, bytes = 1): ProjectFile {
 }
 
 describe("组装项目资料", () => {
-  it("独立装配允许带密钥的配置并保留 ZIP 内相对路径", async () => {
-    const unzip = vi.fn(async () => [
-      { path: "poster/SKILL.md", content: "按文档执行" },
-      {
-        path: "poster/config.json",
-        content: '{"quote_api_token":"test-value"}',
-      },
-      { path: "poster/scripts/run.py", content: "print(1)" },
-      { path: "../outside.md", content: "bad" },
-      { path: "poster/__pycache__/a.pyc", reason: "缓存" },
-    ]);
-    const result = await prepareProjectFiles(
-      [selected("poster.zip", "fixture").file],
-      [],
-      { unzip },
-    );
-    expect(unzip).toHaveBeenCalledOnce();
-    expect(result.files.map((f) => f.path)).toEqual([
-      "poster/SKILL.md",
-      "poster/config.json",
-      "poster/scripts/run.py",
-    ]);
-    expect(result.skipped).toHaveLength(2);
-    expect(result.files[1].content).toContain("test-value");
+  it("独立装配允许带密钥的配置", async () => {
     const config = selected("config.json", '{"api_key":"testing-value"}');
     expect(
-      (await prepareProjectFiles([config.file], [], { unzip })).files,
+      (await prepareProjectFiles([config.file], [], true)).files,
     ).toHaveLength(1);
   });
 

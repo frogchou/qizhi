@@ -20,6 +20,12 @@ const project = {
   updatedAtUtcMs: 1,
   lastOpenedAtUtcMs: 1,
 };
+const replyFiles = {
+  projectId: project.id,
+  artifacts: [],
+  open: vi.fn(),
+  reveal: vi.fn(),
+};
 const conversation = {
   id: "conversation-1",
   projectId: project.id,
@@ -466,6 +472,7 @@ describe("CodexPage", () => {
     };
     render(
       <CodexConversation
+        files={replyFiles}
         history={conversationHistory}
         livePrompt=""
         liveAnswer=""
@@ -525,6 +532,7 @@ describe("CodexPage", () => {
 
     render(
       <CodexConversation
+        files={replyFiles}
         {...liveIdentity}
         history={conversationHistory}
         livePrompt="生成一份新文档"
@@ -589,6 +597,7 @@ describe("CodexPage", () => {
   it("grows the task composer through five lines and scrolls additional lines", async () => {
     render(
       <CodexConversation
+        files={replyFiles}
         history={history}
         livePrompt=""
         liveAnswer=""

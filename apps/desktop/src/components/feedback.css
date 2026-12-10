@@ -33,6 +33,32 @@
 .workspace-toast[data-tone="error"] {
   background: #663c34;
 }
+.desktop-feedback .workspace-toast[data-actionable] {
+  pointer-events: auto;
+}
+.workspace-toast-content {
+  min-width: 0;
+}
+.workspace-toast-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 3px;
+}
+.workspace-toast-actions button {
+  background: transparent;
+  border: 0;
+  padding: 3px 0;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.workspace-toast-actions button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
 .workspace-toast-message[tabindex] {
   max-height: min(22vh, 12em);
   overflow: auto;

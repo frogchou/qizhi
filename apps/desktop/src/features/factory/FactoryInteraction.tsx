@@ -8,7 +8,7 @@ import { ReadNotice, useAction } from "./FactoryControls";
 import { useFactoryRead } from "./factory-feed";
 import { factoryApi } from "./factory-client";
 import { InteractionFields, interactionResponse } from "./InteractionFields";
-import { DeliveryFiles } from "./FactoryDelivery";
+import { DeliveryFiles, downloadDeliveryFile } from "./FactoryDelivery";
 import type { TaskDetail, TaskInteraction } from "./factory-model";
 
 export function FactoryInteraction({
@@ -67,11 +67,7 @@ export function FactoryInteraction({
             artifacts={artifacts}
             busy={fileAction.busy}
             onDownload={(file) => {
-              void fileAction.run(async () =>
-                (await factoryApi.download(taskId, file.id, file.fileName))
-                  ? "已保存 " + file.fileName
-                  : "已取消保存",
-              );
+              void fileAction.run(() => downloadDeliveryFile(taskId, file));
             }}
           />
         </section>

@@ -118,11 +118,19 @@ export function StudioResourceCatalog({
         >
           <span className="studio-group-purpose">
             <strong>{group.label}</strong>
-            <small>{purpose[key]}</small>
+            <small>
+              {key === "datasetIds" && native
+                ? "默认由智能体按工单自主检索。勾选后仅可使用所选库。"
+                : purpose[key]}
+            </small>
           </span>
           <span>
             {options.length} 项 ·{" "}
-            {selected.length ? "已选 " + selected.length : "未选用"}
+            {selected.length
+              ? "已选 " + selected.length
+              : key === "datasetIds" && native
+                ? "按工单范围"
+                : "未选用"}
           </span>
         </button>
         {selected.length > 0 && (

@@ -682,3 +682,28 @@ describe("SettingsPage", () => {
     expect(screen.queryByText(/\\\\\?\\/)).not.toBeInTheDocument();
   });
 });
+
+it("can disable saved JEV credentials without testing the connection or re-entering a key", async () => {
+  const client = commandsForSummarySettings();
+  client.getSettings = vi.fn().mockResolvedValue([
+    {
+      service: "jev",
+      endpoint: "https://jev.example",
+      apiKeyMask: "****",
+      credentialReference: "jev",
+    },
+  ]);
+  client.getJevEvaluationEnabled = vi.fn().mockResolvedValue(true);
+  client.setJevEvaluationEnabled = vi.fn().mockResolvedValue(false);
+  render(<SettingsPage commands={client} />);
+  fireEvent.click(await screen.findByRole("button", { name: "连接服务" }));
+  const toggle = await screen.findByRole("checkbox", {
+    name: "启用 JEV 价值评估",
+  });
+  await waitFor(() => expect(toggle).toBeChecked());
+  fireEvent.click(toggle);
+  await waitFor(() => expect(toggle).not.toBeChecked());
+  expect(client.setJevEvaluationEnabled).toHaveBeenCalledWith(false);
+  expect(client.testServiceConnection).not.toHaveBeenCalled();
+  expect(client.saveSettings).not.toHaveBeenCalled();
+});

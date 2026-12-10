@@ -604,6 +604,24 @@ export function CodexPage({
     });
   }
 
+  async function accessArtifact(
+    relativePath: string,
+    action: "open" | "reveal",
+  ) {
+    const command =
+      action === "open"
+        ? commands.openCodexArtifact
+        : commands.revealCodexArtifact;
+    if (!projectId || !command) {
+      notify("当前环境无法打开本地生成物。");
+      return;
+    }
+    try {
+      await command(projectId, relativePath);
+    } catch (reason) {
+      notify(message(reason));
+    }
+  }
   const selectedProject = projects.find((value) => value.id === projectId);
   const historyConversation = history?.conversation;
   const selectedConversation =
@@ -718,6 +736,12 @@ export function CodexPage({
         ) : null}
         {projects.length ? (
           <ConversationPane
+            files={{
+              projectId,
+              artifacts,
+              open: (path) => void accessArtifact(path, "open"),
+              reveal: (path) => void accessArtifact(path, "reveal"),
+            }}
             history={history}
             liveTurnId={currentLive?.localTurnId ?? null}
             livePrompt={currentLive?.prompt ?? ""}
@@ -775,12 +799,8 @@ export function CodexPage({
         onRemoveMaterial={(id) => void removeMaterial(id)}
         onRefreshMaterial={(id) => void refreshMaterial(id)}
         onRevealMaterialSource={(id) => void revealMaterialSource(id)}
-        onOpenArtifact={(path) =>
-          projectId && void commands.openCodexArtifact?.(projectId, path)
-        }
-        onRevealArtifact={(path) =>
-          projectId && void commands.revealCodexArtifact?.(projectId, path)
-        }
+        onOpenArtifact={(path) => void accessArtifact(path, "open")}
+        onRevealArtifact={(path) => void accessArtifact(path, "reveal")}
         onExportArtifact={(path) =>
           projectId && void commands.exportCodexArtifact?.(projectId, path)
         }

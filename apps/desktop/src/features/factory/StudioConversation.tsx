@@ -30,7 +30,10 @@ type Props = {
   initialBaseDigest?: string;
   agent?: StudioAgent;
   busy: boolean;
-  act: (run: () => Promise<void>, message: string) => Promise<void>;
+  act: (
+    run: () => Promise<void>,
+    message: string | (() => string),
+  ) => Promise<void>;
   refresh: () => Promise<void>;
   onCreated: (agent: StudioAgent) => void;
   onUpgrade: (digest: string, version: string) => void;

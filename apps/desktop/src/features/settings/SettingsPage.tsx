@@ -92,6 +92,8 @@ export function SettingsPage({ commands, initialCategory }: SettingsPageProps) {
     null,
   );
   const [jevBaseUrl, setJevBaseUrl] = useState("https://api.typesafe.ai");
+  const [jevEnabled, setJevEnabled] = useState(false);
+  const [jevSaving, setJevSaving] = useState(false);
   const [jevApiKey, setJevApiKey] = useState("");
   const [jevSaved, setJevSaved] = useState<MaskedServiceConfig | null>(null);
   const scanFeedback = useFeedback("error", activeCategory === "privacy");
@@ -118,6 +120,10 @@ export function SettingsPage({ commands, initialCategory }: SettingsPageProps) {
   }, [initialCategory]);
 
   useEffect(() => {
+    commands
+      .getJevEvaluationEnabled?.()
+      .then(setJevEnabled)
+      .catch(() => {});
     commands
       .getNtfsIndexerStatus?.()
       .then(setNtfsIndexer)
@@ -180,6 +186,7 @@ export function SettingsPage({ commands, initialCategory }: SettingsPageProps) {
         apiKey: jevApiKey,
       });
       setJevSaved(result);
+      setJevEnabled((await commands.getJevEvaluationEnabled?.()) ?? false);
       setJevApiKey("");
       serviceFeedback("JEV 设置已保存。", "success");
     } catch (error) {
@@ -558,6 +565,39 @@ export function SettingsPage({ commands, initialCategory }: SettingsPageProps) {
                 </div>
                 <div className="service-form">
                   <label>
+                    <input
+                      type="checkbox"
+                      checked={jevEnabled}
+                      disabled={
+                        jevSaving ||
+                        !jevSaved ||
+                        !commands.setJevEvaluationEnabled
+                      }
+                      onChange={async (event) => {
+                        const enabled = event.currentTarget.checked;
+                        setJevSaving(true);
+                        try {
+                          setJevEnabled(
+                            await commands.setJevEvaluationEnabled!(enabled),
+                          );
+                        } catch (error) {
+                          serviceFeedback(
+                            typeof error === "string"
+                              ? error
+                              : "无法保存价值评估开关。",
+                            "error",
+                          );
+                        } finally {
+                          setJevSaving(false);
+                        }
+                      }}
+                    />
+                    启用 JEV 价值评估
+                  </label>
+                  {!jevSaved && (
+                    <small>保存服务地址和 API Key 后可启用评估。</small>
+                  )}
+                  <label>
                     Base URL
                     <input
                       aria-label="JEV Base URL"
@@ -672,6 +712,13 @@ export function SettingsPage({ commands, initialCategory }: SettingsPageProps) {
             >
               <div>
                 <h2 id="value-title">价值评估</h2>
+                <button
+                  type="button"
+                  className="button secondary"
+                  onClick={() => setActiveCategory("services")}
+                >
+                  配置 JEV 服务与开关
+                </button>
                 <p>定义 JEV 判断文件长期知识价值的说明、分级和有价值阈值。</p>
               </div>
               <div className="jev-policy-form value-policy-card">

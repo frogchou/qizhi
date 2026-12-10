@@ -45,6 +45,40 @@ pub struct WorkspaceEvaluationOutput {
     failure_message: Option<String>,
 }
 
+fn evaluation_enabled(state: &AppState) -> Result<bool, String> {
+    state
+        .database
+        .jev_value_policy()
+        .enabled()
+        .map_err(|_| "无法读取价值评估开关。".to_owned())
+}
+#[tauri::command]
+pub async fn get_jev_evaluation_enabled(state: State<'_, AppState>) -> Result<bool, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(evaluation_enabled(&state)?
+            && JevClient::from_saved_config(state.database.configs(), SystemCredentialStore)
+                .is_ok())
+    })
+    .await
+    .map_err(|_| "无法读取价值评估开关。".to_owned())?
+}
+#[tauri::command]
+pub fn set_jev_evaluation_enabled(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<bool, String> {
+    if enabled {
+        JevClient::from_saved_config(state.database.configs(), SystemCredentialStore)?;
+    }
+    state
+        .database
+        .jev_value_policy()
+        .set_enabled(enabled)
+        .map_err(|_| "无法保存价值评估开关。".to_owned())?;
+    evaluation_enabled(&state)
+}
+
 #[tauri::command]
 pub fn get_jev_value_policy(state: State<'_, AppState>) -> Result<JevValuePolicy, String> {
     state
@@ -183,6 +217,9 @@ fn evaluate_workspace(
     state: &AppState,
     query_id: &str,
 ) -> Result<WorkspaceEvaluationOutput, String> {
+    if !evaluation_enabled(state)? {
+        return Ok(WorkspaceEvaluationOutput::default());
+    }
     let candidate_ids = workspace_evaluation_candidate_ids(state, query_id)?;
     let mut all_outputs = Vec::new();
     for batch in candidate_ids.chunks(200) {
@@ -233,6 +270,9 @@ fn evaluate_workspace(
 }
 
 fn evaluate(state: &AppState, file_ids: Vec<i64>) -> Result<Vec<FileValueOutput>, String> {
+    if !evaluation_enabled(state)? {
+        return Ok(Vec::new());
+    }
     let mut seen = HashSet::new();
     let file_ids = file_ids
         .into_iter()
@@ -248,6 +288,7 @@ fn evaluate(state: &AppState, file_ids: Vec<i64>) -> Result<Vec<FileValueOutput>
     let configured_filter = FileTypeFilter::new(categories);
     let document_filter =
         FileTypeFilter::new(vec![crate::scan::file_filter::FileCategory::Documents]);
+    let client = JevClient::from_saved_config(state.database.configs(), SystemCredentialStore)?;
     let assessments = state.database.value_assessments();
     let value_policy = state
         .database
@@ -347,30 +388,10 @@ fn evaluate(state: &AppState, file_ids: Vec<i64>) -> Result<Vec<FileValueOutput>
         "jev",
         &format!("JEV value assessment started for {} files", pending.len()),
     );
-    let client = match JevClient::from_saved_config(state.database.configs(), SystemCredentialStore)
-    {
-        Ok(client) => client,
-        Err(message) => {
-            state.logger.error(
-                "jev",
-                &format!("JEV client initialization failed: {message}"),
-            );
-            for (file, _) in pending {
-                save_result(state, &file, "error", None, None, Some(message.clone()))?;
-                release_value_assessment(&file);
-                outputs.push(FileValueOutput {
-                    file_id: file.id,
-                    status: "评估失败".to_owned(),
-                    score: None,
-                    confidence: None,
-                    message: Some(message.clone()),
-                });
-            }
-            return Ok(outputs);
-        }
-    };
-
     for batch in pending.chunks(VALUE_BATCH_SIZE) {
+        if !evaluation_enabled(state)? {
+            break;
+        }
         let documents = batch
             .iter()
             .map(|(_, document)| document.clone())
@@ -420,7 +441,7 @@ fn evaluate(state: &AppState, file_ids: Vec<i64>) -> Result<Vec<FileValueOutput>
                     .logger
                     .error("jev", &format!("JEV value assessment failed: {message}"));
                 for (file, _) in batch {
-                    save_result(state, file, "error", None, None, Some(message.clone()))?;
+                    // A transport failure says nothing about this immutable file version.
                     release_value_assessment(file);
                     outputs.push(FileValueOutput {
                         file_id: file.id,
@@ -430,6 +451,7 @@ fn evaluate(state: &AppState, file_ids: Vec<i64>) -> Result<Vec<FileValueOutput>
                         message: Some(message.clone()),
                     });
                 }
+                break;
             }
         }
     }

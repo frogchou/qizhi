@@ -15,8 +15,11 @@ import { ControlIcon } from "./ControlIcon";
 import "./feedback.css";
 
 export type FeedbackTone = "info" | "success" | "error";
+export type FeedbackAction = { label: string; run: () => Promise<void> };
+export type FeedbackReceipt = { message: string; actions: FeedbackAction[] };
 type Visibility = () => boolean;
 type Notice = {
+  actions?: FeedbackAction[];
   source: string;
   sequence: number;
   message: string;
@@ -29,6 +32,7 @@ type Feedback = {
     message: string | null | undefined,
     tone: FeedbackTone,
     visible: Visibility,
+    actions?: FeedbackAction[],
   ) => void;
   removeHidden: () => void;
 };
@@ -88,8 +92,11 @@ export function useFeedback(defaultTone: FeedbackTone = "info", active = true) {
   );
   const source = useId();
   return useCallback(
-    (message: string | null | undefined, tone: FeedbackTone = defaultTone) =>
-      feedback?.publish(source, message, tone, visible),
+    (
+      message: string | null | undefined,
+      tone: FeedbackTone = defaultTone,
+      actions?: FeedbackAction[],
+    ) => feedback?.publish(source, message, tone, visible, actions),
     [feedback, source, visible, defaultTone],
   );
 }
@@ -147,6 +154,7 @@ function Bubble({
   notice: Notice;
   dismiss: (sequence: number) => void;
 }) {
+  const [actionError, setActionError] = useState("");
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const previousFocus = useRef<HTMLElement | null>(null);
@@ -156,7 +164,7 @@ function Bubble({
     if (hovered || focused) return;
     const timeout = window.setTimeout(
       () => dismiss(notice.sequence),
-      notice.tone === "error" ? 8000 : 4500,
+      notice.actions?.length ? 15000 : notice.tone === "error" ? 8000 : 4500,
     );
     return () => window.clearTimeout(timeout);
   }, [notice, dismiss, hovered, focused]);
@@ -164,6 +172,7 @@ function Bubble({
     <div
       className="workspace-toast"
       data-tone={notice.tone}
+      data-actionable={notice.actions?.length ? true : undefined}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onFocus={(event) => {
@@ -180,15 +189,44 @@ function Bubble({
         name={notice.tone === "success" ? "check" : "info"}
         size={17}
       />
-      <div
-        className="workspace-toast-message"
-        role={notice.tone === "error" ? "alert" : "status"}
-        aria-atomic="true"
-        tabIndex={longMessage ? 0 : undefined}
-      >
-        {lines.map((line, index) => (
-          <div key={index}>{line}</div>
-        ))}
+      <div className="workspace-toast-content">
+        <div
+          className="workspace-toast-message"
+          role={notice.tone === "error" ? "alert" : "status"}
+          aria-atomic="true"
+          tabIndex={longMessage ? 0 : undefined}
+        >
+          {lines.map((line, index) => (
+            <div key={index}>{line}</div>
+          ))}
+        </div>
+        {notice.actions && (
+          <div className="workspace-toast-actions">
+            {notice.actions.map((action) => (
+              <button
+                type="button"
+                key={action.label}
+                onClick={async () => {
+                  setActionError("");
+                  try {
+                    await action.run();
+                  } catch (error) {
+                    setActionError(
+                      typeof error === "string"
+                        ? error
+                        : error instanceof Error
+                          ? error.message
+                          : "无法打开，请重试。",
+                    );
+                  }
+                }}
+              >
+                {action.label}
+              </button>
+            ))}
+          </div>
+        )}
+        {actionError && <div role="alert">{actionError}</div>}
       </div>
       <button
         type="button"
@@ -255,13 +293,14 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
   const nextSequence = useRef(0);
   const feedback = useMemo<Feedback>(
     () => ({
-      publish(source, message, tone, visible) {
+      publish(source, message, tone, visible, actions) {
         const notice =
           message && visible()
             ? {
                 source,
                 message,
                 tone,
+                actions,
                 visible,
                 sequence: ++nextSequence.current,
               }

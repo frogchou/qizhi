@@ -19,6 +19,9 @@ importers:
       '@tauri-apps/plugin-opener':
         specifier: ^2
         version: 2.7.2
+      mdast-util-from-markdown:
+        specifier: 2.1.0
+        version: 2.1.0
       react:
         specifier: ^19.1.0
         version: 19.3.1
