@@ -73,6 +73,8 @@ pub(super) fn validate(method: &str, path: &str) -> Result<(), String> {
         .map_or((path, None), |(a, b)| (a, Some(b)));
     let parts: Vec<_> = route.split('/').collect();
     let allowed = match (method, parts.as_slice(), query) {
+        ("GET", ["", "v1", "session"], None)
+        | ("POST", ["", "v1", "knowledge", "knowledge_datasets_list"], None) => true,
         ("GET" | "POST", ["", "v1", "factory", "knowledge-systems"], None) => true,
         ("GET" | "POST", ["", "v1", "transactions"], None) => true,
         ("GET" | "PATCH", ["", "v1", "transactions", id], None)

@@ -155,8 +155,8 @@ declare global {
     factoryLiveFixture: Fixture;
   }
 }
-async function install(page: Page) {
-  await page.addInitScript(() => {
+async function install(page: Page, personal: boolean) {
+  await page.addInitScript((personal) => {
     const now = () => new Date().toISOString();
     const state: Fixture = { calls: [], events: [], disconnect: false };
     window.factoryLiveFixture = state;
@@ -197,6 +197,7 @@ async function install(page: Page) {
     const connection = {
       status: "connected",
       message: "RAGFlow 已连接",
+      visibleCount: 1,
       observedAt: now(),
     };
     const event = {
@@ -523,6 +524,9 @@ async function install(page: Page) {
           return state.release;
         }
       }
+      if (path === "/v1/session") return { role: personal ? "user" : "admin" };
+      if (personal && path === "/v1/knowledge/knowledge_datasets_list")
+        return { items: [{ id: "product", name: "产品库" }], nextPage: null };
       if (path.endsWith("/overview")) {
         const runningInstances = state.stopped?.includes("task-running")
           ? 0
@@ -572,7 +576,10 @@ async function install(page: Page) {
       if (path === "/v1/factory/tasks") {
         const get = (name: string) => url.searchParams.get(name);
         return readPage(
-          ["task-with-review", "task-running", "task-delivered"]
+          (personal
+            ? ["task-running"]
+            : ["task-with-review", "task-running", "task-delivered"]
+          )
             .map(task)
             .filter(
               (row) =>
@@ -680,7 +687,7 @@ async function install(page: Page) {
             },
           ]),
           connection,
-          systems: [{ id: "primary", name: "采购中心" }],
+          systems: personal ? undefined : [{ id: "primary", name: "采购中心" }],
           metrics: { inputCount: 3, artifactCount: 1, sessionCount: 2 },
         };
       if (path === "/v1/factory/agents/audit-assistant/status")
@@ -934,7 +941,7 @@ async function install(page: Page) {
       configurable: true,
       value: true,
     });
-  });
+  }, personal);
 }
 async function openStudio(page: Page) {
   await page
@@ -943,13 +950,125 @@ async function openStudio(page: Page) {
     .click();
   return page.locator(".assembly-studio");
 }
-test.beforeEach(async ({ page }) => {
-  await install(page);
+test.beforeEach(async ({ page }, info) => {
+  await install(page, info.tags.includes("@user"));
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
   await expect(page.getByText("实时连接", { exact: false })).toBeVisible();
   await installAssemblyFixture(page);
 });
+
+test(
+  "普通用户在同一工厂下单、查看自己的工单和授权目录",
+  { tag: "@user" },
+  async ({ page }, info) => {
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (e) => {
+      if (e.type() === "error") errors.push(e.text());
+    });
+    const button = (name: string) =>
+      page.getByRole("button", { name, exact: true });
+    await expect(
+      page.getByText("正在执行的资料检索", { exact: true }),
+    ).toBeVisible();
+    await expect(button("事务")).toBeVisible();
+    await button("工厂说明").click();
+    await expect(
+      page.getByRole("dialog", { name: "智能工厂说明" }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await button("园区").click();
+    await expect(page.locator("button[data-area]")).toHaveCount(8);
+    for (const area of [
+      "intake",
+      "control",
+      "line",
+      "quality",
+      "assets",
+      "runtime",
+      "monitor",
+      "delivery",
+    ]) {
+      await page.locator('[data-area="' + area + '"]').click();
+      const drawer = page.getByLabel("工厂详情面板");
+      await expect(drawer).toBeVisible();
+      if (area === "line") {
+        await expect(
+          drawer.getByRole("tab", { name: "正在运行" }),
+        ).toHaveAttribute("aria-selected", "true");
+        await expect(drawer).toContainText("worker-42");
+        await expect(drawer.getByRole("tab", { name: "待审核" })).toHaveCount(
+          0,
+        );
+      }
+      await page.keyboard.press("Escape");
+    }
+    await expect(button("全厂总览")).toHaveCount(0);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const panel = page.getByLabel("工厂详情面板");
+    await expect(
+      page
+        .locator(
+          '.eco-flows [data-kind="power"][data-flow="live"] .eco-packets',
+        )
+        .first(),
+    ).toBeAttached();
+    for (const [area, text] of [
+      ["runtime", "1.0 MiB"],
+      ["monitor", "已收到审核实例心跳"],
+      ["delivery", "采购文件审核"],
+    ]) {
+      await page.locator('[data-area="' + area + '"]').click();
+      await expect(panel).toContainText(text);
+      await page.keyboard.press("Escape");
+    }
+    await button("可访问的知识库").click();
+    await expect(
+      panel.getByRole("heading", { name: "企业知识库" }),
+    ).toBeVisible();
+    await expect(panel.locator(".live-card")).toContainText("采购手册");
+    await expect(panel).toContainText("已连接");
+    await expect(
+      panel.getByRole("button", { name: "打开栖知知识库" }),
+    ).toBeVisible();
+    await expect(panel.getByLabel("查询内容")).toHaveCount(0);
+    await expect(page.locator("vite-error-overlay")).toHaveCount(0);
+    await panel.screenshot({ path: info.outputPath("user-assets.png") });
+    await button("可用智能体").click();
+    await expect(page.getByText("检索资料", { exact: true })).toBeVisible();
+    await expect(button("批准")).toHaveCount(0);
+    await button("使用此能力下单").click();
+    const dialog = page.getByRole("dialog", { name: "新建需求" });
+    await dialog.getByLabel("需求内容").fill("核对收货报告");
+    await dialog.getByRole("checkbox", { name: /产品库/ }).check();
+    await dialog.getByRole("button", { name: "提交并跟随" }).click();
+    await expect(
+      page.getByRole("heading", { name: "核对收货报告" }).first(),
+    ).toBeVisible();
+    const calls = await page.evaluate(() => window.factoryLiveFixture.calls);
+    expect(
+      calls.some(
+        (c) =>
+          c.path?.startsWith("/v1/factory/changes") ||
+          c.path === "/v1/factory/knowledge-systems" ||
+          c.path === "/v1/knowledge/knowledge_search" ||
+          c.path?.startsWith("/v1/factory/releases"),
+      ),
+    ).toBe(false);
+    expect(
+      calls.find((c) => c.method === "POST" && c.path === "/v1/tasks")?.body,
+    ).toMatchObject({
+      goal: "核对收货报告",
+      authorizedDatasetIds: ["product"],
+      authorizedCapabilities: ["knowledge.retrieve"],
+    });
+    await button("可访问的知识库").click();
+    await button("打开栖知知识库").click();
+    await expect(page.locator(".knowledge-page")).toBeVisible();
+    expect(errors).toEqual([]);
+  },
+);
 
 test("运行时原生能力跨页保存，试跑和普通工单预览并下载实际归档的 PNG", async ({
   page,

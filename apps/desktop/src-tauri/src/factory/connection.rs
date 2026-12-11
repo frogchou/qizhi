@@ -9,7 +9,7 @@ use url::Url;
 use uuid::Uuid;
 
 const STORAGE: &str = "无法读取或保存工厂连接，请检查本机凭据管理器。";
-const TOKEN: &str = "请为此控制面地址输入管理员令牌。";
+const TOKEN: &str = "请为此控制面地址输入访问令牌。";
 const ADDRESS: &str = "请输入 HTTP 或 HTTPS 控制面地址。";
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]

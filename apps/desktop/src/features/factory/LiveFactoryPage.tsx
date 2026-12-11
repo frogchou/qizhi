@@ -1,3 +1,5 @@
+import { FactorySession, type FactoryRole } from "./FactorySession";
+import { AvailableAgents } from "./AuthorizedCatalog";
 import { FeedbackNotice } from "../../components/FeedbackNotice";
 import { ControlIcon } from "../../components/ControlIcon";
 import { useEffect, useRef, useState } from "react";
@@ -61,22 +63,36 @@ function locationKey(view: Location) {
     return view.kind + "-" + view.id + "-" + view.version;
   return view.kind;
 }
-export function LiveFactoryPage({
-  endpoint,
-  onKnowledge,
-  onSettings,
-  initialTarget,
-  onEditAgent,
-}: {
+type LiveProps = {
   endpoint: string;
   onKnowledge: () => void;
   onSettings: () => void;
   initialTarget?: FactoryNavigationTarget;
   onEditAgent?: (agent: Agent) => Promise<void>;
-}) {
-  const feed = useFactoryFeed();
+};
+export function LiveFactoryPage(props: LiveProps) {
+  return (
+    <FactorySession onSettings={props.onSettings}>
+      {(role) => <LiveFactoryContent key={role} {...props} role={role} />}
+    </FactorySession>
+  );
+}
+function LiveFactoryContent({
+  role,
+  endpoint,
+  onKnowledge,
+  onSettings,
+  initialTarget,
+  onEditAgent,
+}: LiveProps & { role: FactoryRole }) {
+  const personal = role === "user";
+  const feed = useFactoryFeed(true, personal);
   const [history, setHistory] = useState<Location[]>(
-      initialTarget?.kind === "task" ? [initialTarget] : [],
+      initialTarget?.kind === "task"
+        ? [initialTarget]
+        : personal
+          ? [{ kind: "queue" }]
+          : [],
     ),
     [modal, setModal] = useState<ModalState | null>(
       initialTarget?.kind === "new" ? initialTarget : null,
@@ -91,7 +107,9 @@ export function LiveFactoryPage({
     selectedArea = view?.kind === "building" ? view.area : null;
   const task = view?.kind === "task" ? view.link : null;
   const tracked = useFactoryRead<TaskDetail>(
-    task ? `/v1/tasks/${encodeURIComponent(task.id)}` : null,
+    task && (!personal || !readBlocked)
+      ? `/v1/tasks/${encodeURIComponent(task.id)}`
+      : null,
     feed.revision,
   );
   const closeButton = useRef<HTMLButtonElement>(null),
@@ -136,7 +154,8 @@ export function LiveFactoryPage({
   }, [open, modal]);
   const overview = () => setHistory([]);
   const openArea = (area: Area, filter?: string) => {
-    if (area === "line") setLineView({ tab: "running", offset: 0 });
+    if (area === "line")
+      setLineView({ tab: filter === "ready" ? "ready" : "running", offset: 0 });
     setHistory([{ kind: "building", area, filter }]);
   };
   function push(next: Location) {
@@ -182,8 +201,20 @@ export function LiveFactoryPage({
   ];
   const latest = feed.events.slice(0, 2);
   const areaProps = { revision: feed.revision, onTask };
+  const availableAgents = (agentId?: string) => (
+    <AvailableAgents
+      agentId={agentId}
+      onUse={(capability) =>
+        setModal({
+          kind: "new",
+          scope: { capabilities: [capability], datasetIds: [], mcpTools: [] },
+        })
+      }
+    />
+  );
   function contents() {
     if (!view) return null;
+    if (personal && readBlocked) return null;
     if (view.kind === "queue") return <TaskList {...areaProps} />;
     if (view.kind === "transactions")
       return (
@@ -230,6 +261,7 @@ export function LiveFactoryPage({
           )}
         </>
       );
+    if (view.kind === "agent" && personal) return availableAgents(view.id);
     if (view.kind === "agent")
       return (
         <AgentDetail
@@ -243,7 +275,11 @@ export function LiveFactoryPage({
       );
     switch (view.area) {
       case "intake":
-        return <Intake {...areaProps} />;
+        return personal ? (
+          <TaskList {...areaProps} />
+        ) : (
+          <Intake {...areaProps} />
+        );
       case "control":
         return (
           <TaskList
@@ -257,6 +293,7 @@ export function LiveFactoryPage({
           <ProductionLine
             {...areaProps}
             onAgent={onAgent}
+            userCapabilities={personal ? availableAgents() : undefined}
             view={lineView}
             onView={setLineView}
           />
@@ -264,7 +301,13 @@ export function LiveFactoryPage({
       case "quality":
         return <QualityDesk {...areaProps} initialFilter={view.filter} />;
       case "assets":
-        return <Assets revision={feed.revision} onKnowledge={onKnowledge} />;
+        return (
+          <Assets
+            personal={personal}
+            revision={feed.revision}
+            onKnowledge={onKnowledge}
+          />
+        );
       case "runtime":
         return <Runtimes {...areaProps} onAgent={onAgent} />;
       case "monitor":
@@ -284,7 +327,9 @@ export function LiveFactoryPage({
             ? "事务详情"
             : view?.kind === "agent"
               ? "智能体包版本详情"
-              : "工单队列";
+              : personal
+                ? "我的工单"
+                : "工单队列";
   return (
     <section className="fc fc-live" aria-label="智能工厂">
       <header className="fc-head">
@@ -292,13 +337,14 @@ export function LiveFactoryPage({
         <div className="fc-tabs">
           <button
             aria-pressed={
+              (!personal || !view) &&
               !task &&
               view?.kind !== "transaction" &&
               view?.kind !== "transactions"
             }
             onClick={overview}
           >
-            全厂总览
+            {personal ? "园区" : "全厂总览"}
           </button>
           <button
             aria-pressed={
@@ -340,6 +386,17 @@ export function LiveFactoryPage({
         </button>
       </header>
       <div className="fc-stats">
+        {personal && (
+          <>
+            <button onClick={() => setHistory([{ kind: "queue" }])}>
+              我的工单
+            </button>
+            <button onClick={() => openArea("line", "ready")}>
+              可用智能体
+            </button>
+            <button onClick={() => openArea("assets")}>可访问的知识库</button>
+          </>
+        )}
         {quick.map(([label, klass, count, click]) => (
           <button key={label} className={klass} onClick={click}>
             <i />
@@ -354,7 +411,7 @@ export function LiveFactoryPage({
           aria-expanded={open}
           onClick={() => (open ? overview() : setHistory([{ kind: "queue" }]))}
         >
-          {open ? "收起面板" : "工单队列"}
+          {open ? "收起面板" : personal ? "展开工单" : "工单队列"}
         </button>
       </div>
       <FeedbackNotice
@@ -454,28 +511,31 @@ export function LiveFactoryPage({
           </button>
         </div>
       </div>
-      <footer className="fc-events">
-        <strong>最近动态</strong>
-        {latest.length ? (
-          latest.map((e) => (
-            <button
-              key={e.id}
-              title={e.message}
-              onClick={() => onTask(e.taskId, e.taskId, "monitor")}
-            >
-              <time>{when(e.occurredAt, true)}</time>
-              <span>{e.message}</span>
-            </button>
-          ))
-        ) : (
-          <span className="live-subtle">
-            {feed.overview ? "暂无任务动态" : "正在读取中台记录"}
-          </span>
-        )}
-      </footer>
+      {
+        <footer className="fc-events">
+          <strong>最近动态</strong>
+          {latest.length ? (
+            latest.map((e) => (
+              <button
+                key={e.id}
+                title={e.message}
+                onClick={() => onTask(e.taskId, e.taskId, "monitor")}
+              >
+                <time>{when(e.occurredAt, true)}</time>
+                <span>{e.message}</span>
+              </button>
+            ))
+          ) : (
+            <span className="live-subtle">
+              {feed.overview ? "暂无任务动态" : "正在读取中台记录"}
+            </span>
+          )}
+        </footer>
+      }
       {modal?.kind === "new" && (
         <RequirementForm
           seed={modal.scope}
+          personal={personal}
           transaction={modal.transaction}
           stale={readBlocked}
           onClose={() => setModal(null)}

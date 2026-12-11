@@ -15,6 +15,7 @@ export const transactionRoot = "/v1/transactions";
 export type TransactionPath = `${typeof transactionRoot}/${string}`;
 type Resources = "/v1/factory/assembly-resources";
 export type FactoryReadPath =
+  | "/v1/session"
   | typeof transactionRoot
   | TransactionPath
   | Assembly
@@ -30,6 +31,7 @@ export type FactoryReadPath =
   | "/v1/agents"
   | `/v1/tasks/${string}`;
 export type FactoryWritePath =
+  | "/v1/knowledge/knowledge_datasets_list"
   | typeof transactionRoot
   | `${TransactionPath}/${"tasks" | "materials"}`
   | Assembly
@@ -110,6 +112,14 @@ export function validFactoryRoute(
   const segments = (mark < 0 ? path : path.slice(0, mark)).slice(4).split("/");
   const [group, a, b, c, d, e] = segments;
   const length = segments.length;
+  if (path === "/v1/session") return method === "GET";
+  if (group === "knowledge")
+    return (
+      method === "POST" &&
+      mark < 0 &&
+      length === 2 &&
+      a === "knowledge_datasets_list"
+    );
   if (group === "transactions") {
     if (mark >= 0) return false;
     if (length === 1) return method === "GET" || method === "POST";

@@ -201,7 +201,7 @@ test("工厂运行模式可用键盘切换，连接字段在窄窗口中完整�
   ).toBeVisible();
   await page.setViewportSize({ width: 412, height: 780 });
   const address = card.getByLabel("工厂控制面地址"),
-    token = card.getByLabel("工厂管理员令牌");
+    token = card.getByLabel("工厂访问令牌");
   await expect(address).toBeVisible();
   await expect(token).toBeVisible();
   const a = (await address.boundingBox())!,

@@ -9,6 +9,7 @@ import { useFactoryRead } from "./factory-feed";
 import { factoryApi } from "./factory-client";
 import { InteractionFields, interactionResponse } from "./InteractionFields";
 import { DeliveryFiles, downloadDeliveryFile } from "./FactoryDelivery";
+import { TaskMarkdown } from "./TaskMarkdown";
 import type { TaskDetail, TaskInteraction } from "./factory-model";
 
 export function FactoryInteraction({
@@ -58,7 +59,7 @@ export function FactoryInteraction({
       }}
     >
       <h3>{question.title}</h3>
-      <p>{question.prompt}</p>
+      <TaskMarkdown body={question.prompt} />
       {artifacts.length > 0 && (
         <section className="live-question-files" aria-label="本轮待确认文件">
           <strong>待确认文件 · {artifacts.length}</strong>

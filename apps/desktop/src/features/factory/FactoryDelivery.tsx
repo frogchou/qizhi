@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
+import { TaskMarkdown } from "./TaskMarkdown";
 import { factoryApi } from "./factory-client";
 import { taskDelivery } from "./factory-delivery";
 import { ContextHelp, Empty, useAction } from "./FactoryControls";
@@ -42,25 +42,7 @@ function DeliveryBody({
   format: "markdown" | "text";
 }) {
   if (format === "text") return <div className="live-prose">{body}</div>;
-  return (
-    <div className="live-delivery-markdown">
-      <ReactMarkdown
-        skipHtml
-        components={{
-          a: ({ children, href }) =>
-            href && /^(https?:\/\/|mailto:)/i.test(href) ? (
-              <a href={href} rel="noreferrer noopener" target="_blank">
-                {children}
-              </a>
-            ) : (
-              <span>{children}</span>
-            ),
-        }}
-      >
-        {body}
-      </ReactMarkdown>
-    </div>
-  );
+  return <TaskMarkdown body={body} />;
 }
 
 export function DeliveryFiles({

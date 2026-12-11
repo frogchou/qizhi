@@ -63,7 +63,8 @@ fn public_status(status: StatusCode) -> Result<(), String> {
     let message = match status.as_u16() {
         300..=399 => "工厂地址返回了重定向，请在设置中输入最终地址。",
         400 | 413 | 422 => "工厂未接受请求，请检查填写的参数。",
-        401 | 403 => "工厂拒绝访问，请检查管理员令牌和权限。",
+        401 => "工厂令牌无效、已停用或已到期。",
+        403 => "当前令牌没有此操作的权限。",
         404 => "工厂未找到该资源或接口，请刷新并检查控制面版本。",
         409 => "服务器状态已变化或此操作与当前状态冲突，请刷新后重试。",
         429 => "工厂请求过于频繁，请稍后重试。",
@@ -290,16 +291,15 @@ pub async fn factory_test_connection(
     input: ConnectionInput,
 ) -> Result<(), String> {
     let auth = state.connection.for_test(input)?;
-    let overview = json_request(
-        &state.client,
-        auth,
-        Method::GET,
-        "/v1/factory/overview",
-        None,
-        None,
-    )
-    .await?;
-    if !overview.get("cursor").is_some_and(Value::is_string) {
+    test_session(&state.client, auth).await
+}
+
+async fn test_session(client: &Client, auth: Auth) -> Result<(), String> {
+    let session = json_request(client, auth, Method::GET, "/v1/session", None, None).await?;
+    if !matches!(
+        session.get("role").and_then(Value::as_str),
+        Some("user" | "admin")
+    ) {
         return Err(WIRE_ERROR.into());
     }
     Ok(())
@@ -606,7 +606,7 @@ mod tests {
         let origin = format!("http://{}", server.local_addr().unwrap());
         let thread = thread::spawn(move || {
             for response in [
-                "HTTP/1.1 200 OK\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{\"cursor\":\"ok\"}",
+                "HTTP/1.1 200 OK\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{\"role\":\"user\"}",
                 "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/private\r\nContent-Length: 7\r\nConnection: close\r\n\r\nprivate",
             ] {
                 let (mut stream, _) = server.accept().unwrap();
@@ -615,7 +615,7 @@ mod tests {
                 let text = std::str::from_utf8(&header[..count])
                     .unwrap()
                     .to_ascii_lowercase();
-                assert!(text.starts_with("get /v1/factory/overview http/1.1"));
+                assert!(text.starts_with("get /v1/session http/1.1"));
                 assert!(text.contains("authorization: bearer memory-fixture"));
                 stream.write_all(response.as_bytes()).unwrap();
             }
@@ -629,18 +629,8 @@ mod tests {
                 endpoint: origin.clone(),
                 token: "memory-fixture".into(),
             };
-            let overview = || {
-                json_request(
-                    &bridge.client,
-                    auth(),
-                    Method::GET,
-                    "/v1/factory/overview",
-                    None,
-                    None,
-                )
-            };
-            assert_eq!(overview().await.unwrap()["cursor"], "ok");
-            let err = overview().await.unwrap_err();
+            test_session(&bridge.client, auth()).await.unwrap();
+            let err = test_session(&bridge.client, auth()).await.unwrap_err();
             assert!(err.contains("302"));
             assert!(!err.contains("private") && !err.contains("memory-fixture"));
         });

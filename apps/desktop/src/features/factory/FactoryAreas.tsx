@@ -786,11 +786,13 @@ export function QualityDesk({
   );
 }
 export function Assets({
+  personal = false,
   revision,
   onKnowledge,
 }: {
   revision: number;
   onKnowledge: () => void;
+  personal?: boolean;
 }) {
   const list = useList();
   const [update, setUpdate] = useState(0);
@@ -810,7 +812,7 @@ export function Assets({
       <ReadNotice read={read} />
       {read.data && (
         <>
-          {read.data.systems ? (
+          {!personal && read.data.systems ? (
             <KnowledgeSystems
               revision={stamp}
               selected={list.value}
@@ -830,15 +832,22 @@ export function Assets({
                 "未能读取的数据集",
                 read.data.connection.missingDatasetIds?.join("、"),
               ],
-              ["任务资料", read.data.metrics.inputCount],
-              ["归档制品", read.data.metrics.artifactCount],
-              ["任务会话", read.data.metrics.sessionCount],
+              ["任务资料", personal ? undefined : read.data.metrics.inputCount],
+              [
+                "归档制品",
+                personal ? undefined : read.data.metrics.artifactCount,
+              ],
+              [
+                "任务会话",
+                personal ? undefined : read.data.metrics.sessionCount,
+              ],
             ]}
           />
           <h3>
-            {read.data.systems?.find((s) => s.id === list.value)?.name ??
-              "全部系统"}{" "}
-            · 知识库目录
+            {personal
+              ? "可访问的知识库"
+              : (read.data.systems?.find((s) => s.id === list.value)?.name ??
+                  "全部系统") + " · 知识库目录"}
           </h3>
           <div className="live-list">
             {read.data.items.map((s) => (

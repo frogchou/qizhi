@@ -35,7 +35,7 @@ function mergeEvents(previous: Activity[], additions: Activity[]) {
 }
 
 // One cursor belongs to one visible connection. Snapshot refreshes must never move a live cursor past unread changes.
-export function useFactoryFeed(active = true) {
+export function useFactoryFeed(active = true, personal = false) {
   const [feed, setFeed] = useState<Feed>(initialFeed);
   const [visible, setVisible] = useState(!document.hidden);
   const refreshRef = useRef<() => void>(() => {});
@@ -53,6 +53,49 @@ export function useFactoryFeed(active = true) {
     }
     const controller = new AbortController();
     const { signal } = controller;
+    if (personal) {
+      let timer = 0,
+        reading = false;
+      const refresh = async () => {
+        if (reading || signal.aborted) return;
+        reading = true;
+        window.clearTimeout(timer);
+        try {
+          const overview = await factoryApi.get<Overview>(
+            "/v1/factory/overview",
+            signal,
+          );
+          if (!overview.areas || !Array.isArray(overview.recentActivities))
+            throw new Error("园区快照格式无效。");
+          if (!signal.aborted)
+            setFeed((old) => ({
+              ...initialFeed,
+              overview,
+              events: mergeEvents(old.events, overview.recentActivities),
+              state: "live",
+              revision: old.revision + 1,
+            }));
+        } catch (error) {
+          if (!signal.aborted)
+            setFeed((old) => ({
+              ...initialFeed,
+              state: "reconnecting",
+              error: errorText(error),
+              revision: old.revision + 1,
+            }));
+        } finally {
+          reading = false;
+          if (!signal.aborted) timer = window.setTimeout(refresh, 5000);
+        }
+      };
+      refreshRef.current = () => void refresh();
+      void refresh();
+      return () => {
+        controller.abort();
+        window.clearTimeout(timer);
+        refreshRef.current = () => {};
+      };
+    }
     let cursor: string | null = null;
     let pollTimer = 0,
       refreshTimer = 0,
@@ -155,7 +198,7 @@ export function useFactoryFeed(active = true) {
       window.clearTimeout(refreshTimer);
       refreshRef.current = () => {};
     };
-  }, [visible, active]);
+  }, [visible, active, personal]);
   const refresh = useCallback(() => refreshRef.current(), []);
   return { ...feed, refresh };
 }

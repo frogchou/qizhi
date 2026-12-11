@@ -10,12 +10,12 @@ import {
   type RuntimeJob,
 } from "./factory-model";
 
-const tabs = [
+const allTabs = [
   ["running", "正在运行"],
   ["ready", "已上线"],
   ["pending_review", "待审核"],
 ] as const;
-export type LineTab = (typeof tabs)[number][0];
+export type LineTab = (typeof allTabs)[number][0];
 export type LineView = { tab: LineTab; offset: number };
 type LineInstance = Pick<
   RuntimeJob,
@@ -33,11 +33,16 @@ export function LineTabs({
   tab,
   onTab,
   children,
+  showReview = true,
 }: {
   tab: LineTab;
   onTab: (tab: LineTab) => void;
   children: ReactNode;
+  showReview?: boolean;
 }) {
+  const tabs = showReview
+    ? allTabs
+    : allTabs.filter(([name]) => name !== "pending_review");
   const id = useId();
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   function onKey(event: KeyboardEvent<HTMLButtonElement>, index: number) {
@@ -185,10 +190,12 @@ export function ProductionLine({
   onAgent,
   view,
   onView,
+  userCapabilities,
 }: {
   revision: number;
   onTask: OpenTask;
   onAgent: OpenAgent;
+  userCapabilities?: ReactNode;
   view: LineView;
   onView: (view: LineView) => void;
 }) {
@@ -199,6 +206,7 @@ export function ProductionLine({
   };
   return (
     <LineTabs
+      showReview={userCapabilities === undefined}
       tab={view.tab}
       onTab={(tab) => {
         if (tab !== view.tab) onView({ tab, offset: 0 });
@@ -207,7 +215,9 @@ export function ProductionLine({
       {view.tab === "running" ? (
         <RunningInstances {...paging} onTask={onTask} />
       ) : (
-        <AgentVersions {...paging} status={view.tab} onAgent={onAgent} />
+        (userCapabilities ?? (
+          <AgentVersions {...paging} status={view.tab} onAgent={onAgent} />
+        ))
       )}
     </LineTabs>
   );

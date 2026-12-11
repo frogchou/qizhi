@@ -1,3 +1,4 @@
+import { useAuthorizedDatasets, type Capability } from "./AuthorizedCatalog";
 import { useState } from "react";
 import { ResourceChoices } from "./AssemblyChoices";
 import { ReadNotice } from "./FactoryControls";
@@ -9,16 +10,7 @@ import {
   type TaskScope,
 } from "./assembly-model";
 
-type Capability = {
-  capability: string;
-  displayName: string;
-  description: string;
-  effect: string;
-  defaultDelegation: boolean;
-  agentId: string;
-  version: string;
-};
-export function useTaskAuthorization(seed?: TaskScope) {
+export function useTaskAuthorization(seed?: TaskScope, personal = false) {
   const [open, setOpen] = useState(Boolean(seed)),
     [explicit, setExplicit] = useState(Boolean(seed));
   const [edit, setEdit] = useState<TaskScope | null>(null),
@@ -28,10 +20,25 @@ export function useTaskAuthorization(seed?: TaskScope) {
     asked ? "/v1/tasks/capability-options" : null,
     0,
   );
-  const directory = useFactoryRead<AssemblyOptions>(
-    asked ? `${assemblies}/options` : null,
+  const adminDirectory = useFactoryRead<AssemblyOptions>(
+    asked && !personal ? `${assemblies}/options` : null,
     0,
   );
+  const userDatasets = useAuthorizedDatasets(asked && personal);
+  const directory = personal
+    ? {
+        ...userDatasets,
+        data: userDatasets.data
+          ? {
+              skills: [],
+              mcpTools: [],
+              capabilities: [],
+              datasets: userDatasets.data,
+              connection: { status: "connected" },
+            }
+          : null,
+      }
+    : adminDirectory;
   const catalog = capabilities.data ?? [];
   const unique = catalog.filter(
     (c, index) =>
@@ -50,11 +57,13 @@ export function useTaskAuthorization(seed?: TaskScope) {
     : null;
   const defaults: TaskScope = {
     capabilities: seed
-      ? seed.capabilities.filter(
-          (id) =>
-            unique.find((c) => c.capability === id)?.effect !==
-            "external_write",
-        )
+      ? personal
+        ? seed.capabilities
+        : seed.capabilities.filter(
+            (id) =>
+              unique.find((c) => c.capability === id)?.effect !==
+              "external_write",
+          )
       : unique
           .filter((c) => c.effect === "read" && c.defaultDelegation)
           .map((c) => c.capability),

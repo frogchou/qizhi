@@ -2,6 +2,7 @@ import { useFeedback } from "../../components/FeedbackNotice";
 import { useState } from "react";
 import { factoryApi } from "./factory-client";
 import { FactoryDelivery } from "./FactoryDelivery";
+import { TaskMarkdown } from "./TaskMarkdown";
 import { WorkOrderNotes } from "./WorkOrderNotes";
 import { FactoryInteraction } from "./FactoryInteraction";
 import { ReceiptDetails } from "./AssemblyReceipts";
@@ -84,8 +85,8 @@ function Plan({ detail, onAgent }: { detail: TaskDetail; onAgent: OpenAgent }) {
           )}
         </>
       )}
-      {summary?.intent && <p>{summary.intent}</p>}
-      {summary?.summary && <p className="live-prose">{summary.summary}</p>}
+      {summary?.intent && <TaskMarkdown body={summary.intent} />}
+      {summary?.summary && <TaskMarkdown body={summary.summary} />}
       {summary?.mode === "direct_answer" && (
         <p className="live-subtle">中台直接答复</p>
       )}
@@ -97,7 +98,9 @@ function Plan({ detail, onAgent }: { detail: TaskDetail; onAgent: OpenAgent }) {
           <summary>规划时记录的风险</summary>
           <ul>
             {summary.risks.map((r) => (
-              <li key={r}>{r}</li>
+              <li key={r}>
+                <TaskMarkdown body={r} />
+              </li>
             ))}
           </ul>
         </details>
@@ -127,6 +130,8 @@ function Plan({ detail, onAgent }: { detail: TaskDetail; onAgent: OpenAgent }) {
         );
         const answer = nodeAnswer(node),
           err = node.output?.error;
+        const rationale =
+          node.rationale || plan?.plan.nodeReasons?.[node.node_key];
         return (
           <article key={node.id} className="live-card">
             <strong>{node.display_title || node.node_key}</strong>
@@ -136,10 +141,7 @@ function Plan({ detail, onAgent }: { detail: TaskDetail; onAgent: OpenAgent }) {
                 ["节点", node.node_key],
                 ["能力", node.capability || spec?.capability || spec?.type],
                 ["依赖", deps.length ? deps.join("、") : "无前置节点"],
-                [
-                  "编排理由",
-                  node.rationale || plan?.plan.nodeReasons?.[node.node_key],
-                ],
+                ["编排理由", rationale && <TaskMarkdown body={rationale} />],
               ]}
             />
             {agent && version && (
@@ -147,7 +149,7 @@ function Plan({ detail, onAgent }: { detail: TaskDetail; onAgent: OpenAgent }) {
                 {agent} · v{version}
               </button>
             )}
-            {answer && <p className="live-prose">{answer}</p>}
+            {answer && <TaskMarkdown body={answer} />}
             {err && (
               <p className="live-subtle">
                 {typeof err === "string" ? err : err.message}
@@ -171,11 +173,11 @@ function Plan({ detail, onAgent }: { detail: TaskDetail; onAgent: OpenAgent }) {
               <details>
                 <summary>引用依据（{node.output.evidence.length}）</summary>
                 {node.output.evidence.map((e, i) => (
-                  <p key={i}>
+                  <div key={i}>
                     <b>{e.title ?? e.source}</b>
                     <small>{e.source}</small>
-                    {e.excerpt}
-                  </p>
+                    {e.excerpt && <TaskMarkdown body={e.excerpt} />}
+                  </div>
                 ))}
               </details>
             ) : null}
@@ -376,7 +378,7 @@ function Quality({
                 {r.criteria?.find((c) => c.id === item.id)?.requirement ??
                   item.id}
               </b>
-              <p>{item.reason}</p>
+              {item.reason && <TaskMarkdown body={item.reason} />}
               {item.evidenceIds?.length ? (
                 <small>证据 {item.evidenceIds.join("、")}</small>
               ) : null}
@@ -389,13 +391,13 @@ function Quality({
             <details>
               <summary>评估依据（{r.assessment.evidence.length}）</summary>
               {r.assessment.evidence.map((e) => (
-                <p key={e.id}>
+                <div key={e.id}>
                   <b>
                     {e.id} · {e.source}
                   </b>
                   <small>{e.node}</small>
-                  {e.text}
-                </p>
+                  {e.text && <TaskMarkdown body={e.text} />}
+                </div>
               ))}
             </details>
           ) : null}

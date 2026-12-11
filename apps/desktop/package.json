@@ -1,7 +1,7 @@
 {
   "name": "@qizhi/desktop",
   "private": true,
-  "version": "0.1.36",
+  "version": "0.1.40",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -19,7 +19,8 @@
     "mdast-util-from-markdown": "2.1.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "react-markdown": "^10.1.0"
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "4.0.1"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.2",

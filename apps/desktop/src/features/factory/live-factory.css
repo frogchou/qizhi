@@ -684,3 +684,7 @@
   flex-wrap: wrap;
   margin: 0;
 }
+
+.fc-live .fc-stats {
+  flex-wrap: wrap;
+}

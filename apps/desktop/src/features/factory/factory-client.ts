@@ -34,7 +34,7 @@ export type FactorySettingsInput = {
 const empty: FactorySettings = { mode: "demo", endpoint: "", hasToken: false };
 const invalidConfig = "工厂设置读取失败，请重新打开设置并检查本机配置。";
 const invalidRoute = "该工厂请求地址或参数无效。";
-const invalidToken = "请为此控制面地址输入管理员令牌。";
+const invalidToken = "请为此控制面地址输入访问令牌。";
 
 function isDesktop(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -153,12 +153,12 @@ export async function testFactoryConnection(
   if (isDesktop()) return invoke<void>("factory_test_connection", { input });
   const endpoint = developmentEndpoint(input.endpoint);
   const token = draftToken(input, endpoint);
-  const overview = await browserJson<{ cursor?: unknown }>(
+  const session = await browserJson<{ role?: unknown }>(
     "GET",
-    "/v1/factory/overview",
+    "/v1/session",
     token,
   );
-  if (!overview || typeof overview.cursor !== "string")
+  if (session?.role !== "admin" && session?.role !== "user")
     throw new Error("工厂服务返回了无效数据，请检查控制面版本。");
 }
 
@@ -299,8 +299,8 @@ async function httpError(
       : undefined;
   let message: string;
   if (reason) message = reason;
-  else if (status === 401 || status === 403)
-    message = "工厂拒绝访问，请检查管理员令牌和权限。";
+  else if (status === 401) message = "工厂令牌无效、已停用或已到期。";
+  else if (status === 403) message = "当前令牌没有此操作的权限。";
   else if (status === 404)
     message = "工厂未找到该资源或接口，请刷新并检查控制面版本。";
   else if (status === 409)

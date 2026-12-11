@@ -109,6 +109,29 @@ afterEach(() => {
 });
 
 describe("factory delivery", () => {
+  it.each(["plan", "delivery"] as const)(
+    "renders model tables, headings, emphasis and source links in the %s drawer",
+    (tab) => {
+      const value = detail();
+      const answer = [
+        "### 地点与历史",
+        "",
+        "| 项目 | 已核实内容与用法 |",
+        "| --- | --- |",
+        "| 现代街区 | **湾里庙步行街**，见[市文旅局原文](https://example.org/source)。 |",
+        "| 历史庙宇 | 仅作为历史背景。 |",
+      ].join("\n");
+      value.nodes = [node("analysis", { answer })];
+      show(value, tab);
+      expect(screen.getByRole("heading", { name: "地点与历史" })).toBeVisible();
+      const table = screen.getByRole("table");
+      expect(within(table).getAllByRole("row")).toHaveLength(3);
+      expect(within(table).getByText("湾里庙步行街").tagName).toBe("STRONG");
+      expect(
+        within(table).getByRole("link", { name: "市文旅局原文" }),
+      ).toHaveAttribute("href", "https://example.org/source");
+    },
+  );
   it("separates a failed revision from its previously compiled plan and nodes", () => {
     const value = detail();
     value.task.state = "planning_failed";

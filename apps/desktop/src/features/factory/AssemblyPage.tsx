@@ -4,6 +4,7 @@ import { AssemblyWorkspace } from "./AssemblyWorkspace";
 import { StudioWorkspace } from "./StudioWorkspace";
 import { useStudioConnection, type StudioTarget } from "./studio-client";
 import { useFactoryMode } from "./factory-client";
+import { FactorySession } from "./FactorySession";
 import { useFactoryFeed } from "./factory-feed";
 import type { OpenTask } from "./factory-model";
 import type { TaskScope, UpgradeEntry } from "./assembly-model";
@@ -79,14 +80,29 @@ function FactoryAssembly({
   const connection = useFactoryMode();
   if (connection.mode === "live")
     return (
-      <ConnectedAssembly
-        key={connection.endpoint}
-        {...props}
-        endpoint={connection.endpoint}
-        entry={
-          entry?.endpoint === connection.endpoint ? entry.target : undefined
+      <FactorySession key={connection.revision} onSettings={props.onSettings}>
+        {(role) =>
+          role === "admin" ? (
+            <ConnectedAssembly
+              key={connection.endpoint}
+              {...props}
+              endpoint={connection.endpoint}
+              entry={
+                entry?.endpoint === connection.endpoint
+                  ? entry.target
+                  : undefined
+              }
+            />
+          ) : props.active ? (
+            <section className="fc">
+              <h1>智能体装配</h1>
+              <p>
+                装配和发布需要管理员权限。可在智能工厂查看和使用已上线的智能体。
+              </p>
+            </section>
+          ) : null
         }
-      />
+      </FactorySession>
     );
   if (!props.active) return null;
   const loading = connection.mode === "loading";

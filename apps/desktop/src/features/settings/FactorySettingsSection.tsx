@@ -56,7 +56,7 @@ export function FactorySettingsSection() {
       const input = { mode, endpoint, token };
       if (action === "test") {
         await testFactoryConnection(input);
-        notify("已通过管理员身份读取工厂总览。", "success");
+        notify("已连接智能工厂，访问令牌有效。", "success");
       } else {
         const value = await saveFactorySettings(input);
         setLoadError(null);
@@ -177,7 +177,7 @@ export function FactorySettingsSection() {
           </div>
           <div className="factory-settings-row">
             <label className="factory-field-label" htmlFor={modeId + "-token"}>
-              管理员令牌
+              访问令牌
             </label>
             <div className="factory-field-stack">
               <input
@@ -186,11 +186,11 @@ export function FactorySettingsSection() {
                 type="password"
                 autoComplete="new-password"
                 spellCheck={false}
-                aria-label="工厂管理员令牌"
+                aria-label="工厂访问令牌"
                 aria-describedby={modeId + "-credentials"}
                 disabled={!!busy}
                 value={token}
-                placeholder={hasSavedToken ? "••••••••" : "输入管理员令牌"}
+                placeholder={hasSavedToken ? "••••••••" : "输入访问令牌"}
                 onChange={(e) => {
                   setToken(e.currentTarget.value);
                   notify(null);

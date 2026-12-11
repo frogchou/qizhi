@@ -31,12 +31,12 @@ describe("factory settings", () => {
     fireEvent.change(screen.getByLabelText("工厂控制面地址"), {
       target: { value: original },
     });
-    const token = screen.getByLabelText("工厂管理员令牌");
+    const token = screen.getByLabelText("工厂访问令牌");
     expect(token).toHaveAttribute("type", "password");
     fireEvent.change(token, { target: { value: "fixture-only" } });
     fireEvent.click(screen.getByRole("button", { name: "测试工厂连接" }));
     expect(await screen.findByRole("status")).toHaveTextContent(
-      "已通过管理员身份读取工厂总览",
+      "已连接智能工厂，访问令牌有效",
     );
     expect(
       invoke.mock.calls.some(
@@ -68,6 +68,6 @@ describe("factory settings", () => {
     await waitFor(() => expect(demo).toBeEnabled());
     expect(demo).toBeChecked();
     expect(screen.getByRole("radio", { name: "实时工厂" })).toBeDisabled();
-    expect(screen.queryByLabelText("工厂管理员令牌")).toBeNull();
+    expect(screen.queryByLabelText("工厂访问令牌")).toBeNull();
   });
 });

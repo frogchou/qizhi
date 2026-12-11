@@ -14,6 +14,7 @@ import { transactionRoot } from "./factory-routes";
 
 export function RequirementForm({
   seed,
+  personal = false,
   transaction,
   onClose,
   onCreated,
@@ -21,6 +22,7 @@ export function RequirementForm({
   stale,
 }: {
   seed?: TaskScope;
+  personal?: boolean;
   transaction?: TransactionLink;
   onClose: () => void;
   onCreated: OpenTask;
@@ -28,7 +30,7 @@ export function RequirementForm({
   stale: boolean;
 }) {
   const attachments = useFactoryAttachments();
-  const auth = useTaskAuthorization(seed);
+  const auth = useTaskAuthorization(seed, personal);
   const lastSubmission = useRef<{ body: string; key: string } | null>(null);
   const [goal, setGoal] = useState(""),
     [manual, setManual] = useState(true),
