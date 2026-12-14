@@ -1,187 +1,98 @@
-# Qizhi
+# Qizhi · 栖知
 
-[中文](README.md) | [English](README_EN.md)
+[中文](README.md) · [English](README_EN.md) · [Download](https://github.com/frogchou/qizhi/releases/latest) · [Deploy the factory](https://github.com/frogchou/qizhi_mg#readme) · [Deploy the assembly service](https://github.com/frogchou/qizhi_agentsmaker#readme)
 
-Qizhi is a local-first work assistant for Windows knowledge workers. It uses a built-in NTFS/USN index to discover recent file activity, turns scattered documents into searchable and reusable work context, and integrates with RAGFlow, OpenAI-compatible services, TypeSafe AI JEV, and the local Codex CLI.
+Qizhi is a local-first workspace for Windows and macOS. Find the documents you changed today, collect selected files and knowledge base excerpts in a material basket, and send a snapshot to a local Codex session or your team's Smart Factory. Review the work, request revisions and download the result from the desktop.
 
-> Qizhi is currently an early-stage project (`0.1.9`). APIs, data formats, and installation behavior may change. Use it in a test environment first.
+| Goal | What you need |
+| --- | --- |
+| [Browse local files or try the demo](#install-and-try-it) | A supported computer |
+| [Submit real work orders](#smart-factory) | The factory base URL and a personal token |
+| [Build an agent](#agent-assembly) | A separate assembly server and its desktop key |
+| [Run the latest source](#build-from-source) | Node.js, pnpm, Rust and platform build tools |
+
+The [latest release](https://github.com/frogchou/qizhi/releases/latest) may trail `main`. [Version 0.1.40](docs/releases/v0.1.40.md) supports personal work orders, authorized knowledge bases and Markdown previews. Version 0.1.42 on `main` adds shared projects, work order files and recent file browsing improvements. Check the [source version](apps/desktop/src-tauri/tauri.conf.json) and the release notes when choosing between a package and a source build.
+
+## Install and try it
+
+Download a package from **Assets** on the [release page](https://github.com/frogchou/qizhi/releases/latest). Prebuilt packages run without Node.js or Rust. The labels below match the Chinese interface.
+
+| Platform | Package | Installation |
+| --- | --- | --- |
+| Windows 10/11 x64 | `*_x64-setup.exe` | Approve the UAC prompt for the machine-wide installer and built-in NTFS indexing service. Check the WebView2 Runtime if the window is blank. |
+| macOS 15 or later on Apple silicon | `*_aarch64.dmg` | Drag 栖知 to Applications and grant access to the work folders you choose. Check the release source if macOS flags an ad hoc signature. |
+
+1. Under **设置 → 扫描与隐私**, choose **添加文件夹** in the allowed list, check file types and exclusions, then select **保存扫描范围**.
+2. Create or edit a supported document in that folder. After the first index completes, find it under **今日** and open it. If the list stays empty, check the index status, date, permissions and exclusions.
+3. For a local walkthrough, go to **设置 → 智能工厂**, select **演示模式**, save with **保存工厂设置** and open **智能工厂**. The demo uses simulated orders.
+
+### Daily work
+
+- [Today and Past](apps/desktop/src/features/today/README_EN.md) group files by folder. **过去** shows the latest modification per file over the five complete local calendar days before today. Windows loads local records first and syncs the NTFS index in the background. Updates wait while you select files or expand directories. Use **快速查找** to search by name or path on supported systems.
+- The [material basket](apps/desktop/src/features/materials/README.md) holds local files and knowledge base items. Choose which snapshots to attach to a request, follow-up or Codex session. Removing a basket item leaves submitted copies intact.
+- In **设置 → 连接服务**, configure RAGFlow for [search, answers and citations](apps/desktop/src/features/knowledge/README_EN.md), or an OpenAI-compatible service for Markdown summaries. JEV evaluation is optional. Your factory token has its own knowledge permissions.
+- To use [local Codex sessions](apps/desktop/src/features/codex/README_EN.md), install and sign in to the [Codex CLI](https://developers.openai.com/codex/cli/) on your computer. Team work orders use the server runtime.
 
 ## Smart Factory
 
-![Qizhi Smart Factory overview](docs/images/smart-factory-overview.png)
+![Qizhi Smart Factory](docs/images/smart-factory-overview.png)
 
-Smart Factory maps complex agent workflows onto an observable campus. Requirements enter through the reception hall, are planned by the agent hub, executed on the production line, reviewed by the quality center, and delivered through the artifact center. The asset warehouse, runtime center, and monitoring center provide knowledge, execution capacity, and operational feedback.
+1. Ask the administrator for your personal token and the base URL of a [deployed factory](https://github.com/frogchou/qizhi_mg#readme). The administrator approves agent versions and grants dataset access in **Token 管理**.
+2. In the desktop app, go to **设置 → 智能工厂 → 实时工厂**. Enter the server origin, such as `https://factory.example.com` or `http://127.0.0.1:3010` with the server guide's SSH tunnel. Omit `/console/`, `/v1` and query parameters. Port 3014 serves third-party integrations.
+3. Paste the raw personal token into **访问令牌**, click **测试工厂连接**, then **保存工厂设置**. Open **智能工厂** and look for **中台实况**. If you see 401 or 403, check the endpoint, token expiry and permissions. For stalled live updates check SSE proxy buffering.
+4. Use **新建需求** to ask “你能帮我做什么？” and check the ready agent catalog. Once **文件内容分析** is ready, attach a sample document and ask for a summary. Check the execution record, answer questions and accept or request changes. **成果交付中心** displays formatted text, sources and files.
 
-- **Demo mode** works offline with built-in work orders, state transitions, human approvals, and delivery flows.
-- **Enterprise mode** connects to an enterprise platform configured under **Settings → Smart Factory** and displays real work orders, agents, knowledge resources, runtimes, quality reviews, and deliveries.
-- On platforms that support runtime-native capabilities, new assemblies enable them by default. Codex selects native tools and skills for each task. Enterprise skills, MCP tools, business capabilities, and datasets retain their individual authorization controls.
-- **Explainable operations** use map regions, status labels, and contextual guidance to explain each object and workflow while preserving explicit user confirmation for important changes.
+For shared work, open **事务**, choose personal, selected members or the entire organization, then create an order inside the project. Members can organize attachments and download inputs and outputs from **工单资料**. The owner maintains membership and shared decisions. **New members can see previously shared orders and files.** Removing a member cannot revoke downloaded copies. Each requester retains control of their own order and acceptance. Feishu group orders follow their original group scope and the group can see results before acceptance.
 
-This repository contains the Smart Factory desktop client. The enterprise platform backend is deployed separately and is not required to build Qizhi Desktop:
+[Factory walkthrough](apps/desktop/src/features/factory/README.md) · [Collaboration rules](https://github.com/frogchou/qizhi_mg/blob/main/docs/runbooks/transaction-collaboration.md)
 
-- `qizhi`: the Windows desktop client, material basket, knowledge features, Codex Workspace, and Smart Factory UI;
-- [qizhi_mg](https://github.com/frogchou/qizhi_mg): the Linux control plane, node manager, agent group, protocol, operations console, and deployment configuration.
+## Agent assembly
 
-### How Smart Factory works with the platform
+After an administrator connects the [assembly service](https://github.com/frogchou/qizhi_agentsmaker#readme) to the factory, open **设置 → 装配平台**, enable **使用独立装配平台**, and enter the assembly server's base URL and desktop key (`STUDIO_API_KEY`). Click **测试装配连接** and **保存装配设置**. Keep the server-to-server integration key on the server.
 
-```mermaid
-flowchart LR
-  Desktop[Qizhi desktop\nrequirements, material basket, Smart Factory]
-  Desktop <-->|HTTP + SSE| Control[Enterprise agent platform\nplanning, DAGs, approvals, audit]
-  Control --> Node[Node manager\nsystemd lifecycle]
-  Node --> Agents[Independent agent group]
-  Agents <--> Assets[Knowledge, memory, databases, and external systems]
-  Agents <--> Runtime[Codex / native runtimes]
-```
+In **智能体装配**, describe the job, edit the draft and select authorized resources. You can upload a `SKILL.md`, a folder or a ZIP. Review generated files, download a version, try a sample and submit a candidate for factory approval. Remove secrets from inputs before uploading. The package can retain the original files.
 
-The desktop client submits requirements and user-selected material snapshots; the platform plans and schedules agents, then continuously returns task state, live output, quality conclusions, and downloadable artifacts. For the platform architecture, agent lifecycle, and deployment details, see the [qizhi_mg README](https://github.com/frogchou/qizhi_mg#readme) and the [agent orchestration runbook](https://github.com/frogchou/qizhi_mg/blob/main/docs/runbooks/agent-orchestration.md).
+## Build from source
 
-## Highlights
+The desktop app uses React, TypeScript, Rust and Tauri 2. You can build it without a running factory. Use the Tauri app for native features and real connections. A browser preview uses simulated data.
 
-- **Today and Recent**: discover changed files from NTFS records, group them by directory, filter, search, sort, and select them in batches.
-- **Value assessment**: automatically evaluate eligible documents with JEV using user-configurable criteria and thresholds.
-- **Work summaries**: send selected files to an OpenAI-compatible model and stream Markdown summaries based on reusable prompt templates.
-- **Knowledge Q&A**: retrieve RAGFlow knowledge, ask one or more Agents, show citations, and download source documents.
-- **Codex workspace**: manage local Codex CLI projects and conversations, hand off local or RAGFlow materials to an isolated task directory, and upload artifacts back to RAGFlow.
-- **Local-first privacy controls**: users control scan roots, exclusions, and file types; secrets are stored in Windows Credential Manager.
+Install Git, a recent Node.js 22 patch release or Node.js 24, pnpm 11.7.0 and stable Rust. See the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
 
-## Product Areas
+- Windows requires Visual Studio Build Tools 2022 with Desktop development with C++, MSVC v143, the Windows SDK and WebView2. After installing rustup run `rustup default stable-x86_64-pc-windows-msvc`.
+- On Apple silicon install the Xcode command line tools with `xcode-select --install`. Verify the Rust host is `aarch64-apple-darwin` with `rustc -vV`.
 
-| Area            | Purpose                                                                         |
-| --------------- | ------------------------------------------------------------------------------- |
-| Today / Recent  | Discover, group, and act on recent work files                                   |
-| Knowledge       | RAGFlow retrieval, Agent Q&A, citations, and downloads                          |
-| Codex Workspace | Local Codex projects, conversations, materials, and artifacts                   |
-| Smart Factory   | Visualize agent work orders, resources, execution, QA, monitoring, and delivery |
-| Settings        | Scan/privacy rules, model services, RAGFlow, JEV, Codex, and summary prompts    |
+Use PowerShell or a terminal. Skip the global installation if Corepack already supplies the pinned pnpm. Keep both lockfiles.
 
-See the [desktop app guide](apps/desktop/README_EN.md), [frontend feature map](apps/desktop/src/features/README_EN.md), and [Rust/Tauri core guide](apps/desktop/src-tauri/README_EN.md) for implementation details.
-
-## Architecture
-
-```text
-React + TypeScript UI
-        │ Tauri commands / events
-Rust application core
-  ├─ NTFS/USN index service + SQLite
-  ├─ RAGFlow / OpenAI / JEV HTTP clients
-  ├─ Enterprise platform client (optional)
-  ├─ Windows Credential Manager
-  └─ Codex CLI app-server integration
-```
-
-Everything is not a runtime dependency. Qizhi ships its own Windows NTFS/USN indexing service. Non-NTFS locations and unsupported environments use capability-based fallbacks.
-
-## From Clone to Windows Installer
-
-### 1. Install the build toolchain
-
-Qizhi Desktop currently targets Windows 10/11 x64. Verify the following tools in a new PowerShell session:
-
-| Tool                           | Requirement                                                      |
-| ------------------------------ | ---------------------------------------------------------------- |
-| Git                            | The `git` command is available                                   |
-| Node.js                        | `20.19+` or `22.12+`; the current LTS release is recommended     |
-| pnpm                           | `11.7.0`, matching the root `packageManager` field               |
-| Rust                           | Current stable with the `stable-x86_64-pc-windows-msvc` target   |
-| Visual Studio Build Tools 2022 | Desktop development with C++, MSVC v143, and a Windows 10/11 SDK |
-| WebView2 Runtime               | Microsoft Edge WebView2 Runtime                                  |
-
-After installing Rust, run:
-
-```powershell
-rustup default stable-x86_64-pc-windows-msvc
+```sh
 npm install --global pnpm@11.7.0
-```
-
-RAGFlow, an OpenAI-compatible service, TypeSafe AI JEV, the enterprise platform, and Codex CLI are runtime integrations, not build dependencies. Everything is not required either.
-
-### 2. Clone and install dependencies
-
-```powershell
 git clone https://github.com/frogchou/qizhi.git
 cd qizhi
+pnpm --version
 pnpm install --frozen-lockfile
-```
-
-The first install needs network access for npm and Cargo dependencies. Keep `pnpm-lock.yaml` and `apps/desktop/src-tauri/Cargo.lock`; do not delete the lockfiles.
-
-### 3. Run the development app
-
-```powershell
 pnpm --filter @qizhi/desktop tauri dev
 ```
 
-This starts Vite and the Tauri desktop window. File indexing can report unavailable when the local index service has not been installed; the production installer requests administrator approval and registers that service.
+Stop the dev process with Ctrl+C. Use an installed Windows build to test the bundled NTFS service. Run the following checks from the repository root.
 
-### 4. Run verification
-
-```powershell
-pnpm check
-pnpm test -- --run
-
-Push-Location apps/desktop/src-tauri
-cargo fmt --check
-cargo test
-Pop-Location
+```sh
+pnpm --filter @qizhi/desktop check
+pnpm --filter @qizhi/desktop exec vitest run
+pnpm --filter @qizhi/desktop build
+cargo fmt --check --manifest-path apps/desktop/src-tauri/Cargo.toml
+cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
 ```
 
-The optional Playwright UI suite requires Google Chrome at its default Windows installation path:
+| Host | Command | Default output directory |
+| --- | --- | --- |
+| Windows x64 | `pnpm --filter @qizhi/desktop tauri build --bundles nsis` | `apps/desktop/src-tauri/target/release/bundle/nsis/` |
+| Apple silicon | `pnpm --filter @qizhi/desktop tauri build --bundles dmg` | `apps/desktop/src-tauri/target/release/bundle/dmg/` |
 
-```powershell
-pnpm --filter @qizhi/desktop e2e
-```
+For browser tests, run `pnpm --filter @qizhi/desktop e2e`. Local runs default to Chrome on Windows. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to use another browser path. See [Playwright configuration](apps/desktop/playwright.config.ts) and [CI](.github/workflows/ci.yml).
 
-### 5. Build the Windows installer
+## Data and feedback
 
-```powershell
-pnpm --filter @qizhi/desktop tauri build
-```
+Model calls, knowledge services, agent assembly and work orders can send content to the configured services. Only share authorized material. Remove paths, documents and credentials before filing an [issue](https://github.com/frogchou/qizhi/issues).
 
-The command runs TypeScript checks and a Vite production build, compiles the Rust release binary, and creates an x64 NSIS installer at:
+[Desktop app](apps/desktop/README.md) · [Frontend](apps/desktop/src/features/README.md) · [Rust core](apps/desktop/src-tauri/README.md) · [Manual checks](docs/testing/stage-0-1-manual-checklist.md)
 
-```text
-apps/desktop/src-tauri/target/release/bundle/nsis/栖知_0.1.9_x64-setup.exe
-```
-
-The installer uses per-machine mode. Windows displays a UAC prompt while the built-in NTFS indexing service is installed.
-
-### Troubleshooting
-
-- **`link.exe`, `cl.exe`, or the Windows SDK is missing**: add Desktop development with C++, MSVC v143, and the Windows SDK in Visual Studio Installer, then open a new PowerShell session.
-- **`pnpm` is missing**: run `npm install --global pnpm@11.7.0` again and ensure the npm global binary directory is on `PATH`.
-- **WebView2 is missing**: install Microsoft Edge WebView2 Runtime and retry.
-- **The first Cargo release build takes several minutes**: downloading and optimizing Rust dependencies on the first build is expected.
-- **Indexer service installation fails**: approve the UAC prompt with an administrator account and review the local indexer diagnostics under Settings.
-
-## Configuration and Security
-
-Save service URLs and API keys only through the in-app Settings page. Never place real keys in `.env` files, source code, tests, documentation, logs, or issue reports. Local databases, logs, credential exports, build output, and package-manager caches are ignored by default.
-
-Installing the built-in indexing service requires Windows administrator confirmation. Scanning is limited to user-approved roots, while system and user exclusions always take precedence.
-
-## Repository Layout
-
-```text
-apps/desktop/              Tauri desktop application
-  src/                     React/TypeScript frontend
-    features/              Today, Knowledge, Codex, Smart Factory, and Settings
-  src-tauri/               Rust core, Windows service, and installer configuration
-docs/                      Architecture, testing, release, and design records
-  images/                  Images used by GitHub READMEs and other documentation
-```
-
-## Testing and Release
-
-- Frontend unit/component tests: Vitest + Testing Library
-- End-to-end tests: Playwright
-- Rust unit/integration tests: Cargo test
-- Manual release checks: [Stage 0–1 checklist](docs/testing/stage-0-1-manual-checklist.md)
-
-Remove file paths, personal information, knowledge-base content, and credentials from logs before filing an issue.
-
-## Project Status and License
-
-Qizhi is under active development. Reproducible bugs and proposals are welcome in [GitHub Issues](https://github.com/frogchou/qizhi/issues).
-
-This repository does not yet include an open-source license. The project owner must select and add one before a formal public release; until then, no permission to copy, modify, or distribute the code is granted automatically.
+This repository currently has no open-source license.
