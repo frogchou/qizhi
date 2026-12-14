@@ -100,6 +100,32 @@ fn query_input() -> WorkspaceQueryInput {
 }
 
 #[test]
+fn excluding_every_root_returns_an_empty_workspace_until_reenabled() {
+    let fixture = fixture();
+    let mut rules = fixture.state.scan_rules.get().unwrap();
+    rules.custom_exclusions = rules.allowed_roots.clone();
+    fixture.state.scan_rules.save(rules.clone()).unwrap();
+    for scope in [WorkspaceScope::Today, WorkspaceScope::Recent] {
+        let page = query_workspace(
+            &fixture.state,
+            WorkspaceQueryInput {
+                scope,
+                ..query_input()
+            },
+        )
+        .expect("all configured roots excluded");
+        assert!(!page.query_id.is_empty());
+        assert_eq!(page.total_file_count, 0);
+        assert!(page.entries.is_empty());
+        assert_eq!(page.next_cursor, None);
+    }
+    rules.custom_exclusions.clear();
+    fixture.state.scan_rules.save(rules).unwrap();
+    let restored = query_workspace(&fixture.state, query_input()).unwrap();
+    assert_eq!(restored.total_file_count, 3);
+}
+
+#[test]
 fn root_query_expands_and_mixed_selection_is_deduplicated() {
     let fixture = fixture();
     let root = query_workspace(&fixture.state, query_input()).expect("root query");

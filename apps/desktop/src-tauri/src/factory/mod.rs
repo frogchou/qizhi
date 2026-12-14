@@ -461,6 +461,20 @@ pub async fn factory_download(
 }
 
 #[tauri::command]
+pub async fn factory_download_transaction_file(
+    app: tauri::AppHandle,
+    state: State<'_, FactoryBridge>,
+    transaction_id: String,
+    task_id: String,
+    kind: String,
+    file_id: String,
+    file_name: String,
+) -> Result<bool, String> {
+    let route = route::transaction_file(&transaction_id, &task_id, &kind, &file_id)?;
+    save_delivery(app, state.connection.for_live()?, route, file_name).await
+}
+
+#[tauri::command]
 pub async fn factory_download_transaction_result(
     app: tauri::AppHandle,
     state: State<'_, FactoryBridge>,

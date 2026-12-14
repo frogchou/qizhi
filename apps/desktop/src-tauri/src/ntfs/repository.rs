@@ -372,8 +372,25 @@ impl NtfsIndexRepository {
         start_utc_ms: i64,
         end_utc_ms: i64,
     ) -> Result<Vec<IndexedFileCandidate>, AppError> {
+        self.file_candidates(start_utc_ms, end_utc_ms, None)
+    }
+
+    pub(super) fn file_candidates(
+        &self,
+        start_utc_ms: i64,
+        end_utc_ms: i64,
+        preview_window: Option<i64>,
+    ) -> Result<Vec<IndexedFileCandidate>, AppError> {
         self.database.with_connection(|connection| {
-            let mut statement = connection.prepare(
+            // Keep the ordinary query free of a second, redundant sort.
+            let window = if preview_window.is_some() {
+                "ORDER BY modified_at_utc_ms DESC, file_reference_number ASC LIMIT ?3"
+            } else {
+                ""
+            };
+            // The NTFS root can be its own parent. Include it once, then
+            // terminate the walk instead of recursing up to the depth limit.
+            let mut statement = connection.prepare(&format!(
                 "WITH RECURSIVE recent_activity AS (
                     SELECT volume_id,file_reference_number,MAX(occurred_at_utc_ms) AS modified_at_utc_ms
                     FROM ntfs_activity_events
@@ -398,11 +415,12 @@ impl NtfsIndexRepository {
                         WHERE activity.volume_id = entry.volume_id
                           AND activity.file_reference_number = entry.file_reference_number
                       )
+                    {window}
                 ), ancestry AS (
                     SELECT volume_id,file_reference_number AS target_reference,parent_file_reference_number,name,modified_at_utc_ms,size_bytes,name AS relative_path,0 AS depth
                     FROM candidates
                     UNION ALL
-                    SELECT parent.volume_id,ancestry.target_reference,parent.parent_file_reference_number,parent.name,ancestry.modified_at_utc_ms,ancestry.size_bytes,
+                    SELECT parent.volume_id,ancestry.target_reference,NULLIF(parent.parent_file_reference_number,parent.file_reference_number),parent.name,ancestry.modified_at_utc_ms,ancestry.size_bytes,
                            CASE WHEN parent.name IS NULL OR parent.name = '' OR parent.name = '.' THEN ancestry.relative_path ELSE parent.name || '\\' || ancestry.relative_path END,
                            ancestry.depth + 1
                     FROM ancestry
@@ -419,10 +437,13 @@ impl NtfsIndexRepository {
                 FROM ancestry
                 JOIN deepest ON deepest.volume_id = ancestry.volume_id AND deepest.target_reference = ancestry.target_reference AND deepest.depth = ancestry.depth
                 JOIN ntfs_volumes ON ntfs_volumes.id = ancestry.volume_id
-                ORDER BY ancestry.modified_at_utc_ms DESC, ancestry.target_reference ASC",
-            )?;
+                ORDER BY ancestry.modified_at_utc_ms DESC, ancestry.target_reference ASC"
+            ))?;
+            let parameters = rusqlite::params_from_iter(
+                [start_utc_ms, end_utc_ms].into_iter().chain(preview_window),
+            );
             statement
-                .query_map([start_utc_ms, end_utc_ms], |row| {
+                .query_map(parameters, |row| {
                     Ok(IndexedFileCandidate {
                         file_reference_number: row.get(0)?,
                         canonical_path: row.get(1)?,

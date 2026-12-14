@@ -313,6 +313,7 @@ export type WorkOrderNote = {
 };
 export type TaskDetail = {
   isAssemblyTrial?: boolean;
+  intakeChatType?: "group" | "p2p";
   workOrderKind?: "assembly_trial" | "transaction" | "standalone";
   notes?: WorkOrderNote[];
   delivery?: TaskDelivery;

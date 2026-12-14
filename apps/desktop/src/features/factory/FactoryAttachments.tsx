@@ -28,12 +28,15 @@ export const emptyAttachments: AttachmentSelection = {
   failures: [],
 };
 
-export function useFactoryAttachments(saved?: {
-  value: AttachmentSelection;
-  update: (
-    change: (previous: AttachmentSelection) => AttachmentSelection,
-  ) => void;
-}) {
+export function useFactoryAttachments(
+  saved?: {
+    value: AttachmentSelection;
+    update: (
+      change: (previous: AttachmentSelection) => AttachmentSelection,
+    ) => void;
+  },
+  channelTaskId?: string,
+) {
   const [initial, setInitial] = useState(emptyAttachments);
   const { basketIds, local, failures } = saved?.value ?? initial;
   const update = saved?.update ?? setInitial;
@@ -84,7 +87,7 @@ export function useFactoryAttachments(saved?: {
     }
     try {
       if (files === undefined) {
-        const results = await factoryApi.pickUploads();
+        const results = await factoryApi.pickUploads(channelTaskId);
         if (results.length)
           clearRetryErrors(new Set(results.map((entry) => entry.displayName)));
         collect(results);
@@ -95,7 +98,9 @@ export function useFactoryAttachments(saved?: {
             "正在上传 " + (index + 1) + "/" + files.length + " · " + file.name,
           );
           try {
-            const upload = checkedUpload(await factoryApi.uploadFile(file));
+            const upload = checkedUpload(
+              await factoryApi.uploadFile(file, channelTaskId),
+            );
             collect([
               {
                 displayName: file.name,
@@ -154,7 +159,9 @@ export function useFactoryAttachments(saved?: {
               basketIds.length +
               " 项…",
           );
-          receipt = checkedUpload(await factoryApi.uploadBasket(id));
+          receipt = checkedUpload(
+            await factoryApi.uploadBasket(id, channelTaskId),
+          );
           cached.current.set(id, receipt);
         }
         ids.push(receipt.id);
@@ -192,9 +199,11 @@ export function useFactoryAttachments(saved?: {
 
 export function FactoryAttachments({
   attachments: a,
+  sharedFiles,
   disabled = false,
 }: {
   attachments: ReturnType<typeof useFactoryAttachments>;
+  sharedFiles?: boolean;
   disabled?: boolean;
 }) {
   const input = useRef<HTMLInputElement>(null);
@@ -216,6 +225,11 @@ export function FactoryAttachments({
   return (
     <fieldset className="live-attachments" disabled={locked}>
       <legend>附件与资料</legend>
+      {sharedFiles && (
+        <p className="live-subtle">
+          补充的附件会自动共享给当前和今后加入事务的参与人。
+        </p>
+      )}
       {!desktop && (
         <input
           ref={input}

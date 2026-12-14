@@ -50,9 +50,7 @@ type Location =
   | { kind: "transaction"; link: TransactionLink }
   | { kind: "task"; link: TaskLink }
   | { kind: "agent"; id: string; version: string };
-type ModalState =
-  | { kind: "new"; scope?: TaskScope; transaction?: TransactionLink }
-  | { kind: "guide" };
+type ModalState = { kind: "new"; scope?: TaskScope } | { kind: "guide" };
 const nameForArea = (id: Area) => areas.find((a) => a.id === id)!.name;
 function locationKey(view: Location) {
   if (view.kind === "building")
@@ -73,18 +71,26 @@ type LiveProps = {
 export function LiveFactoryPage(props: LiveProps) {
   return (
     <FactorySession onSettings={props.onSettings}>
-      {(role) => <LiveFactoryContent key={role} {...props} role={role} />}
+      {(role, accountId) => (
+        <LiveFactoryContent
+          key={accountId ?? role}
+          {...props}
+          role={role}
+          accountId={accountId}
+        />
+      )}
     </FactorySession>
   );
 }
 function LiveFactoryContent({
   role,
+  accountId,
   endpoint,
   onKnowledge,
   onSettings,
   initialTarget,
   onEditAgent,
-}: LiveProps & { role: FactoryRole }) {
+}: LiveProps & { role: FactoryRole; accountId?: string }) {
   const personal = role === "user";
   const feed = useFactoryFeed(true, personal);
   const [history, setHistory] = useState<Location[]>(
@@ -219,6 +225,7 @@ function LiveFactoryContent({
     if (view.kind === "transactions")
       return (
         <TransactionList
+          accountId={accountId}
           revision={feed.revision}
           stale={readBlocked}
           onSelect={(link) => push({ kind: "transaction", link })}
@@ -230,7 +237,8 @@ function LiveFactoryContent({
           id={view.link.id}
           {...areaProps}
           stale={readBlocked}
-          onNewTask={(transaction) => setModal({ kind: "new", transaction })}
+          personal={personal}
+          refresh={feed.refresh}
         />
       );
     if (view.kind === "task")
@@ -449,6 +457,9 @@ function LiveFactoryContent({
             id="factory-live-inspector"
             aria-label="工厂详情面板"
             className="fc-inspector live-inspector"
+            data-transactions={
+              view?.kind === "transaction" || view?.kind === "transactions"
+            }
             data-open={open}
             inert={!open}
             aria-hidden={!open}
@@ -536,7 +547,6 @@ function LiveFactoryContent({
         <RequirementForm
           seed={modal.scope}
           personal={personal}
-          transaction={modal.transaction}
           stale={readBlocked}
           onClose={() => setModal(null)}
           onCreated={onTask}

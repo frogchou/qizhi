@@ -249,14 +249,19 @@ export function useFactoryRead<T>(
           if (!control.signal.aborted)
             setResult({ path, data, loading: false, error: "", attempt });
         } catch (error) {
-          if (!control.signal.aborted)
+          if (!control.signal.aborted) {
+            const message = errorText(error);
+            // The native bridge and development proxy include HTTP status in the same suffix.
+            // A removed member must never keep seeing cached data after an access failure.
+            const inaccessible = /\bHTTP (401|403|404)\b/.test(message);
             setResult((old) => ({
               path,
-              data: old.path === path ? old.data : null,
+              data: !inaccessible && old.path === path ? old.data : null,
               loading: false,
               attempt,
-              error: errorText(error),
+              error: message,
             }));
+          }
         }
       } while (requested && !control.signal.aborted);
       reading = false;

@@ -10,6 +10,8 @@ import {
 export type RevisionDecision = "revise" | "amend";
 export function RevisionForm({
   taskId,
+  channelRevision,
+  sharedFiles,
   reviewId,
   decision,
   stale,
@@ -17,6 +19,8 @@ export function RevisionForm({
   onSubmitted,
 }: {
   taskId: string;
+  channelRevision?: number;
+  sharedFiles?: boolean;
   reviewId: string | null;
   decision: RevisionDecision;
   stale: boolean;
@@ -24,7 +28,10 @@ export function RevisionForm({
   onSubmitted: (revision: number) => void;
 }) {
   const [message, setMessage] = useState("");
-  const attachments = useFactoryAttachments();
+  const attachments = useFactoryAttachments(
+    undefined,
+    channelRevision !== undefined ? taskId : undefined,
+  );
   const action = useAction();
   const retry = useRef<{ body: string; key: string } | null>(null);
   const amend = decision === "amend";
@@ -39,6 +46,9 @@ export function RevisionForm({
     const body = {
       decision,
       ...(reviewId ? { reviewId } : {}),
+      ...(channelRevision !== undefined
+        ? { revisionNumber: channelRevision }
+        : {}),
       message: message.trim(),
       inputIds,
     };
@@ -88,6 +98,7 @@ export function RevisionForm({
         </label>
         <FactoryAttachments
           attachments={attachments}
+          sharedFiles={sharedFiles}
           disabled={action.busy || stale}
         />
         <p className="live-subtle">

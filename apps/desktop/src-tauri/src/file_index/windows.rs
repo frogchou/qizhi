@@ -87,6 +87,60 @@ where
     }
 
     pub fn refresh_range(&self, refresh: IndexRefresh<'_>) -> Result<IndexSnapshot, IndexError> {
+        self.refresh_using(refresh, |label| {
+            self.request(label, IndexerRequestKind::Sync)
+        })
+    }
+
+    // The service publishes incremental journal pages while Sync is pending.
+    // Read at most one bounded preview, only when a cold sync is slow enough
+    // to justify another list request. The final listing always wins.
+    pub fn refresh_with_preview(
+        &self,
+        refresh: IndexRefresh<'_>,
+        publish: impl FnOnce(IndexSnapshot),
+    ) -> Result<IndexSnapshot, IndexError>
+    where
+        Client: Sync,
+    {
+        use std::{sync::mpsc, time::Duration};
+        let range = refresh.range;
+        self.refresh_using(refresh, |label| {
+            std::thread::scope(|scope| {
+                let (sender, receiver) = mpsc::channel();
+                scope.spawn(move || {
+                    let _ = sender.send(self.request(label, IndexerRequestKind::Sync));
+                });
+                match receiver.recv_timeout(Duration::from_millis(800)) {
+                    Ok(result) => return result,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        if let Ok(response) = self.request(
+                            "workspace-preview",
+                            IndexerRequestKind::ListRange {
+                                start_utc_ms: range.start_utc_ms,
+                                end_utc_ms: range.next_start_utc_ms,
+                                limit: 200,
+                            },
+                        ) && response.status == "ready"
+                            && !response.candidates.is_empty()
+                        {
+                            publish(Self::snapshot(response));
+                        }
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {}
+                }
+                receiver
+                    .recv()
+                    .map_err(|_| IndexError("索引服务连接已中断。".to_owned()))?
+            })
+        })
+    }
+
+    fn refresh_using(
+        &self,
+        refresh: IndexRefresh<'_>,
+        sync: impl FnOnce(&'static str) -> Result<IndexerResponse, IndexError>,
+    ) -> Result<IndexSnapshot, IndexError> {
         let (configure_label, sync_label, list_label, missing_files) = match refresh.period {
             IndexPeriod::Today => (
                 "today-configure",
@@ -111,7 +165,7 @@ where
                 .collect(),
             refresh.categories,
         )?;
-        let response = self.request(sync_label, IndexerRequestKind::Sync)?;
+        let response = sync(sync_label)?;
         if !matches!(response.status.as_str(), "accepted" | "ready") {
             return Err(IndexError(
                 response
@@ -132,7 +186,11 @@ where
                 response.message.unwrap_or_else(|| missing_files.to_owned()),
             ));
         }
-        Ok(IndexSnapshot {
+        Ok(Self::snapshot(response))
+    }
+
+    fn snapshot(response: IndexerResponse) -> IndexSnapshot {
+        IndexSnapshot {
             records: response
                 .candidates
                 .into_iter()
@@ -147,7 +205,7 @@ where
                     source: "本机 NTFS 索引".to_owned(),
                 })
                 .collect(),
-        })
+        }
     }
 
     pub fn status(&self) -> IndexStatus {
@@ -240,6 +298,71 @@ mod tests {
             assert_eq!(snapshot.records[0].file_identity, "ntfs:42");
             assert_eq!(snapshot.records[0].source, "本机 NTFS 索引");
         }
+    }
+
+    #[test]
+    fn slow_sync_can_preview_available_files_then_returns_the_authoritative_list() {
+        use std::sync::{Condvar, Mutex};
+        use std::time::Duration;
+
+        let ready = (Mutex::new(false), Condvar::new());
+        let index = WindowsFileIndex {
+            call: |request: &IndexerRequest| {
+                let mut result = reply(request, "ready");
+                let timestamp = match request.kind {
+                    IndexerRequestKind::Sync => {
+                        let done = ready
+                            .1
+                            .wait_timeout_while(
+                                ready.0.lock().unwrap(),
+                                Duration::from_secs(4),
+                                |seen| !*seen,
+                            )
+                            .unwrap();
+                        assert!(
+                            *done.0,
+                            "sync must still be in progress when the preview arrives"
+                        );
+                        return Ok(result);
+                    }
+                    IndexerRequestKind::ListRange {
+                        start_utc_ms: 1000,
+                        end_utc_ms: 2000,
+                        ..
+                    } => 1123,
+                    IndexerRequestKind::ListToday {
+                        start_utc_ms: 1000,
+                        end_utc_ms: 2000,
+                    } => 1710,
+                    IndexerRequestKind::Configure { .. } => return Ok(result),
+                    _ => panic!("unexpected request"),
+                };
+                result.candidates.push(IndexerFileCandidate {
+                    file_reference_number: "ntfs:7".to_owned(),
+                    canonical_path: r"D:\Work\周报.md".to_owned(),
+                    modified_at_utc_ms: timestamp,
+                    size_bytes: Some(42),
+                });
+                Ok(result)
+            },
+        };
+        let result = index
+            .refresh_with_preview(
+                IndexRefresh {
+                    period: IndexPeriod::Today,
+                    range: LocalDayRange::new(1000, 2000),
+                    roots: &[AllowedRoot(PathBuf::from(r"D:\Work"))],
+                    exclusions: &[],
+                    categories: &[FileCategory::Documents],
+                },
+                |preview| {
+                    assert_eq!(preview.records[0].modified_at_utc_ms, 1123);
+                    *ready.0.lock().unwrap() = true;
+                    ready.1.notify_one();
+                },
+            )
+            .unwrap();
+        assert_eq!(result.records[0].modified_at_utc_ms, 1710);
     }
 
     #[test]

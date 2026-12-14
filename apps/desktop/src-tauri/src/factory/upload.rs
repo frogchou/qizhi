@@ -48,10 +48,19 @@ fn client() -> Result<Client, String> {
         .build()
         .map_err(|_| "无法建立工厂附件连接。".into())
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum UploadTarget {
     Factory,
+    Task(String),
     Assembly,
+}
+
+fn factory_target(task_id: Option<String>) -> Result<UploadTarget, String> {
+    match task_id {
+        Some(id) if super::route::valid_id(&id) => Ok(UploadTarget::Task(id)),
+        Some(_) => Err("无效的工单标识。".into()),
+        None => Ok(UploadTarget::Factory),
+    }
 }
 
 fn upload(
@@ -73,8 +82,9 @@ fn upload(
         .ok_or("附件过大。")?;
     let body = Cursor::new(head).chain(file).chain(Cursor::new(tail));
     let route = match target {
-        UploadTarget::Factory => "/v1/task-inputs/uploads",
-        UploadTarget::Assembly => "/v1/assembly/uploads",
+        UploadTarget::Factory => "/v1/task-inputs/uploads".to_owned(),
+        UploadTarget::Task(id) => format!("/v1/tasks/{id}/inputs/uploads"),
+        UploadTarget::Assembly => "/v1/assembly/uploads".to_owned(),
     };
     let mut request = client
         .post(format!("{}{route}", auth.endpoint))
@@ -127,10 +137,12 @@ fn upload(
 #[tauri::command]
 pub async fn factory_upload_basket_item(
     item_id: String,
+    task_id: Option<String>,
     state: State<'_, FactoryBridge>,
     basket: State<'_, Basket>,
 ) -> Result<UploadSummary, String> {
     let auth = state.connection.for_live()?;
+    let target = factory_target(task_id)?;
     let basket = basket.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let snapshot = basket.open(&item_id)?;
@@ -138,7 +150,7 @@ pub async fn factory_upload_basket_item(
         upload(
             &client()?,
             &auth,
-            UploadTarget::Factory,
+            target,
             &item.display_name,
             snapshot.file,
             Some((&item.id, &item.kind, &item.sha256)),
@@ -150,10 +162,11 @@ pub async fn factory_upload_basket_item(
 #[tauri::command]
 pub async fn factory_pick_uploads(
     app: tauri::AppHandle,
+    task_id: Option<String>,
     state: State<'_, FactoryBridge>,
 ) -> Result<Vec<PickedUpload>, String> {
     let auth = state.connection.for_live()?;
-    pick_uploads(app, auth, UploadTarget::Factory).await
+    pick_uploads(app, auth, factory_target(task_id)?).await
 }
 
 #[tauri::command]
@@ -191,7 +204,14 @@ async fn pick_uploads(
                             .and_then(|n| n.to_str())
                             .unwrap_or("本地附件"),
                     );
-                    upload(&client, &auth, target, &name, selected_file(&path)?, None)
+                    upload(
+                        &client,
+                        &auth,
+                        target.clone(),
+                        &name,
+                        selected_file(&path)?,
+                        None,
+                    )
                 })();
                 match result {
                     Ok(upload) => PickedUpload {
@@ -224,13 +244,14 @@ mod tests {
     };
     #[test]
     fn native_upload_streams_one_real_file_and_marks_only_basket_requests() {
+        assert!(factory_target(Some("../other".into())).is_err());
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
         let data = b"fixture bytes\r\ninclude null:\0last";
         let hash = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(data));
         let remote_hash = hash.clone();
         let server = thread::spawn(move || {
-            for index in 0..3 {
+            for index in 0..4 {
                 let (mut socket, _) = listener.accept().unwrap();
                 let mut reader = BufReader::new(&mut socket);
                 let mut headers = String::new();
@@ -243,10 +264,10 @@ mod tests {
                     headers += &line;
                 }
                 let lower = headers.to_ascii_lowercase();
-                let (route, token) = if index == 2 {
-                    ("/v1/assembly/uploads", "assembly-only")
-                } else {
-                    ("/v1/task-inputs/uploads", "test-only")
+                let (route, token) = match index {
+                    2 => ("/v1/assembly/uploads", "assembly-only"),
+                    3 => ("/v1/tasks/task-1/inputs/uploads", "test-only"),
+                    _ => ("/v1/task-inputs/uploads", "test-only"),
                 };
                 assert!(lower.starts_with(&format!("post {route}")));
                 assert!(lower.contains(&format!("authorization: bearer {token}")));
@@ -291,6 +312,11 @@ mod tests {
             ),
             (None, UploadTarget::Factory, "test-only"),
             (None, UploadTarget::Assembly, "assembly-only"),
+            (
+                None,
+                factory_target(Some("task-1".into())).unwrap(),
+                "test-only",
+            ),
         ] {
             let auth = Auth {
                 endpoint: endpoint.clone(),

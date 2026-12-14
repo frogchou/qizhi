@@ -1,0 +1,159 @@
+.fc-live .live-inspector[data-transactions="true"] {
+  width: min(525px, 90%);
+}
+.tx-section,
+.tx-files,
+.tx-audience,
+.tx-hint,
+.tx-copy {
+  overflow-wrap: anywhere;
+}
+.tx-tools,
+.tx-heading,
+.tx-file {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.tx-heading {
+  align-items: flex-start;
+  color: #164948;
+  font-size: 14px;
+}
+.tx-heading > :first-child,
+.tx-file > div:first-child {
+  min-width: 0;
+}
+.tx-heading .fc-badge,
+.tx-tag {
+  flex: none;
+  white-space: nowrap;
+}
+.fc-live .tx-tools input {
+  min-width: 0;
+  flex: 1;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: white;
+  color: var(--ink);
+  font: inherit;
+}
+.fc-live .tx-meta {
+  color: #24685e;
+  margin: 4px 0;
+  font-size: 12px;
+}
+.fc-live .tx-heading h3 {
+  margin: 0;
+  font-size: 17px;
+}
+.fc-live .tx-header {
+  border-bottom: 1px solid var(--line);
+  padding: 10px 0;
+}
+.fc .tx-copy {
+  margin: 5px 0;
+  white-space: pre-wrap;
+}
+.fc .tx-toolbar {
+  margin: 9px 0 4px;
+}
+.tx-tag,
+.tx-roster span {
+  color: #205c50;
+  font-size: 12px;
+  border-radius: 5px;
+  background: #e3f2ec;
+  padding: 3px 7px;
+}
+.tx-roster {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.fc-live .tx-section .tx-open {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  color: #15594f;
+  font-weight: 650;
+  font-size: 14px;
+}
+.fc-live .tx-section .tx-open:hover {
+  text-decoration: underline;
+}
+.fc-live .tx-tabs {
+  gap: 3px;
+  margin-top: 12px;
+}
+.fc-live .tx-tabs button {
+  flex: 1 0 auto;
+  padding: 6px 5px;
+}
+.tx-hint {
+  padding: 10px 12px;
+  margin: 10px 0;
+  border-radius: 7px;
+  background: #edf7f4;
+  color: #215c54;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.tx-hint p {
+  margin: 3px 0;
+}
+.tx-hint [role="alert"] {
+  color: #8a4611;
+}
+.tx-options {
+  display: grid;
+  gap: 4px;
+  padding: 6px 0;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.tx-options label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.tx-options label:hover {
+  background: #edf7f4;
+}
+.tx-options input {
+  accent-color: #167264;
+}
+.live-modal .tx-audience label {
+  font-size: 14px;
+}
+.live-modal .tx-audience :is(select, input[type="search"]),
+.live-modal .tx-files select {
+  display: block;
+  width: 100%;
+  margin: 6px 0;
+}
+.tx-files h3 {
+  font-size: 14px;
+  margin-top: 12px;
+}
+.tx-file {
+  border-top: 1px solid var(--line);
+  padding: 9px 0;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.tx-file > div:first-child {
+  flex: 1 0 125px;
+}
+.tx-file form {
+  width: 100%;
+}

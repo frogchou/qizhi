@@ -10,20 +10,17 @@ import {
 } from "react";
 
 import { FileTypeIcon } from "../../components/FileTypeIcon";
+import { WorkspaceTime } from "./WorkspaceTime";
 import type {
   QizhiCommands,
   WorkspaceEntry,
   WorkspacePage,
+  WorkspaceQueryInput,
 } from "../../lib/tauri";
 
 type TreeRow = WorkspaceEntry & { level: number; parentId: string | null };
-
-function formatTime(epoch: number) {
-  return new Intl.DateTimeFormat("zh-CN", {
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(epoch));
-}
+// Native directory IDs are non-empty. Only the root page uses a null parent.
+const ROOT = "";
 
 function flattenRows(
   entries: WorkspaceEntry[],
@@ -201,6 +198,7 @@ function SelectionCheckbox({
 
 export function WorkspaceTreeTable({
   commands,
+  view,
   page,
   selectedFileIds,
   selectedDirectoryIds,
@@ -214,17 +212,25 @@ export function WorkspaceTreeTable({
   valueMode,
   values,
   onCandidates,
+  onExpandedChange,
 }: {
   commands: QizhiCommands;
+  view: WorkspaceQueryInput["scope"];
   page: WorkspacePage;
   selectedFileIds: Set<number>;
   selectedDirectoryIds: Set<string>;
   disabled: boolean;
   onFileSelection: (id: number, checked: boolean) => void;
   onDirectorySelection: (id: string, checked: boolean) => void;
-  onFileContextMenu: (id: number, x: number, y: number) => void;
+  onFileContextMenu: (
+    id: number,
+    x: number,
+    y: number,
+    file: WorkspaceEntry,
+  ) => void;
   onOpenFile: (id: number) => void;
-  onUploadFile: (id: number) => void;
+  onUploadFile: (id: number, file: WorkspaceEntry) => void;
+  onExpandedChange: (expanded: boolean) => void;
   onNotice: (message: string, tone?: FeedbackTone) => void;
   valueMode: "automatic" | "manual" | "off";
   values: ReadonlyMap<string, FileValueResult>;
@@ -239,13 +245,23 @@ export function WorkspaceTreeTable({
   );
   const [loading, setLoading] = useState<Set<string>>(new Set());
   const [errors, setErrors] = useState<Map<string, string>>(new Map());
+  const rootEntries = useMemo(
+    () =>
+      children.has(ROOT)
+        ? [...page.entries, ...children.get(ROOT)!]
+        : page.entries,
+    [page.entries, children],
+  );
+  const rootCursor = nextCursors.has(ROOT)
+    ? nextCursors.get(ROOT)
+    : page.nextCursor;
   const rows = useMemo(
-    () => flattenRows(page.entries, children, expanded),
-    [children, expanded, page.entries],
+    () => flattenRows(rootEntries, children, expanded),
+    [children, expanded, rootEntries],
   );
   const allLoadedRows = useMemo(
-    () => flattenLoadedRows(page.entries, children),
-    [children, page.entries],
+    () => flattenLoadedRows(rootEntries, children),
+    [children, rootEntries],
   );
   const parentById = useMemo(
     () => new Map(allLoadedRows.map((row) => [row.id, row.parentId])),
@@ -315,7 +331,11 @@ export function WorkspaceTreeTable({
   }
 
   function hasSelectedDescendant(row: TreeRow) {
-    if (row.kind !== "directory") return false;
+    if (
+      row.kind !== "directory" ||
+      (!selectedDirectoryIds.size && !selectedFileIds.size)
+    )
+      return false;
     return allLoadedRows.some(
       (candidate) =>
         candidate.id !== row.id &&
@@ -346,13 +366,7 @@ export function WorkspaceTreeTable({
     }
   }
 
-  useEffect(() => {
-    setExpanded(new Set());
-    setChildren(new Map());
-    setNextCursors(new Map());
-    setLoading(new Set());
-    setErrors(new Map());
-  }, [page.queryId]);
+  // The parent keys the tree by queryId, so a new query gets fresh state.
 
   async function loadDirectory(directoryId: string, cursor = 0) {
     if (!commands.expandTodayWorkspace) return;
@@ -365,7 +379,7 @@ export function WorkspaceTreeTable({
     try {
       const result = await commands.expandTodayWorkspace(
         page.queryId,
-        directoryId,
+        directoryId === ROOT ? null : directoryId,
         cursor,
       );
       setChildren((current) => {
@@ -398,6 +412,12 @@ export function WorkspaceTreeTable({
   }
 
   async function toggleDirectory(entry: WorkspaceEntry) {
+    onExpandedChange(
+      !expanded.has(entry.id) ||
+        rootEntries.some(
+          (root) => root.id !== entry.id && expanded.has(root.id),
+        ),
+    );
     if (expanded.has(entry.id)) {
       setExpanded((current) => {
         const next = new Set(current);
@@ -421,7 +441,7 @@ export function WorkspaceTreeTable({
 
   return (
     <div className="file-table-wrap workspace-tree-wrap">
-      <table className="file-table workspace-tree-table">
+      <table className="file-table workspace-tree-table" data-view={view}>
         <thead>
           <tr>
             <th scope="col" aria-label="选择" />
@@ -461,7 +481,12 @@ export function WorkspaceTreeTable({
                 onContextMenu={(event) => {
                   if (isDirectory || fileId == null || disabled) return;
                   event.preventDefault();
-                  onFileContextMenu(fileId, event.clientX, event.clientY);
+                  onFileContextMenu(
+                    fileId,
+                    event.clientX,
+                    event.clientY,
+                    entry,
+                  );
                 }}
               >
                 <td>
@@ -528,7 +553,11 @@ export function WorkspaceTreeTable({
                   ) : null}
                 </td>
                 <td>
-                  <time>{formatTime(entry.modifiedAtUtcMs)}</time>
+                  <WorkspaceTime
+                    view={view}
+                    epoch={entry.modifiedAtUtcMs}
+                    directory={isDirectory}
+                  />
                 </td>
                 <td className="source-cell">{entry.source}</td>
                 <td>
@@ -568,7 +597,7 @@ export function WorkspaceTreeTable({
                     isImage(entry.canonicalPath) ? (
                       <button
                         className="row-upload"
-                        onClick={() => onUploadFile(fileId)}
+                        onClick={() => onUploadFile(fileId, entry)}
                         type="button"
                       >
                         上传
@@ -594,6 +623,19 @@ export function WorkspaceTreeTable({
               </tr>
             ),
           )}
+          {rootCursor != null && commands.expandTodayWorkspace ? (
+            <tr className="workspace-load-more">
+              <td colSpan={6}>
+                <button
+                  disabled={loading.has(ROOT)}
+                  type="button"
+                  onClick={() => void loadDirectory(ROOT, rootCursor)}
+                >
+                  {loading.has(ROOT) ? "正在加载…" : "加载更多文件"}
+                </button>
+              </td>
+            </tr>
+          ) : null}
         </tbody>
       </table>
     </div>

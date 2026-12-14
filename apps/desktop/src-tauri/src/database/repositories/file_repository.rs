@@ -3,10 +3,181 @@ use crate::{
     database::{AppError, Database},
 };
 use rusqlite::OptionalExtension;
+use std::collections::HashMap;
 
 #[derive(Clone)]
 pub struct FileRepository {
     database: Database,
+}
+
+pub(crate) type WorkspaceRecords = (Vec<FileRecord>, HashMap<i64, String>);
+
+#[cfg(test)]
+mod workspace_tests {
+    use super::*;
+    use crate::contracts::FileValueAssessmentInput;
+    use std::path::Path;
+
+    fn indexed(name: &str, identity: &str, modified: i64) -> FileRecordInput {
+        FileRecordInput {
+            canonical_path: format!(r"D:\work\{name}.md"),
+            file_identity: identity.to_owned(),
+            modified_at_utc_ms: modified,
+            size_bytes: 10,
+            source: "本机 NTFS 索引".to_owned(),
+        }
+    }
+
+    #[test]
+    fn cold_preview_only_fills_empty_days_and_final_sync_replaces_it() {
+        let database = Database::open(Path::new(":memory:")).unwrap();
+        let files = database.files();
+        let range = LocalDayRange::new(10, 20);
+        let before = indexed("old", "1", 12);
+        let after = indexed("new", "2", 13);
+        assert!(!files.has_cached_index(range).unwrap());
+        assert_eq!(
+            files
+                .publish_index_preview(range, std::slice::from_ref(&before))
+                .unwrap(),
+            1
+        );
+        assert!(files.has_cached_index(range).unwrap());
+        files
+            .replace_indexed_for_local_day(range, std::slice::from_ref(&after))
+            .unwrap();
+        assert_eq!(files.publish_index_preview(range, &[before]).unwrap(), 0);
+        let left = files.list_for_local_day(range).unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].canonical_path, after.canonical_path);
+    }
+
+    #[test]
+    fn preview_never_moves_other_days_retires_records_or_revives_deleted_files() {
+        let files = Database::open(Path::new(":memory:")).unwrap().files();
+        let past = LocalDayRange::new(10, 20);
+        let today = LocalDayRange::new(20, 30);
+        files.upsert(&indexed("共同文件", "1", 25)).unwrap();
+        let original = files.list_for_local_day(today).unwrap();
+        files.upsert(&indexed("已删除", "2", 15)).unwrap();
+        let deleted_id = files.list_for_local_day(past).unwrap()[0].id;
+        files.replace_indexed_for_local_day(past, &[]).unwrap();
+        let mut legacy = indexed("旧扫描", "3", 14);
+        legacy.source = "本机文件".to_owned();
+        files.upsert(&legacy).unwrap();
+
+        let conflicting = [indexed("共同文件", "1", 16), indexed("已删除", "2", 15)];
+        assert_eq!(files.publish_index_preview(past, &conflicting).unwrap(), 0);
+        assert!(!files.has_cached_index(past).unwrap());
+        let additions = [
+            indexed("共同文件", "1", 17),
+            indexed("新增", "4", 10),
+            indexed("新增", "4", 12),
+            indexed("越界", "5", 20),
+        ];
+        assert_eq!(files.publish_index_preview(past, &additions).unwrap(), 1);
+        assert_eq!(files.list_for_local_day(today).unwrap(), original);
+        assert!(files.get_by_id(deleted_id).unwrap().is_none());
+        let visible = files.list_for_local_day(past).unwrap();
+        assert_eq!(visible.len(), 2);
+        assert_eq!(visible[0].modified_at_utc_ms, 10);
+        assert_eq!(visible[1].source, legacy.source);
+    }
+
+    #[test]
+    fn refresh_keeps_selected_files_stable_and_retires_missing_identities() {
+        let db = Database::open(Path::new(":memory:")).unwrap();
+        let files = db.files();
+        let day = LocalDayRange::new(100, 200);
+        let mut kept = indexed("保留", "a", 100);
+        let removed = indexed("移除", "b", 101);
+        let previous = indexed("替换", "c", 102);
+        let other_day = indexed("昨天", "d", 99);
+        files.upsert(&other_day).unwrap();
+        files
+            .replace_indexed_for_local_day(day, &[kept.clone(), removed, previous])
+            .unwrap();
+        let original = files.list_for_local_day(day).unwrap();
+        kept.modified_at_utc_ms = 120;
+        kept.size_bytes = 22;
+        files
+            .replace_indexed_for_local_day(day, &[indexed("替换", "new", 102), kept.clone()])
+            .unwrap();
+
+        let refreshed = files.get_by_id(original[0].id).unwrap().unwrap();
+        assert_eq!(refreshed.file_identity, kept.file_identity);
+        assert_eq!(refreshed.size_bytes, 22);
+        assert_eq!(refreshed.modified_at_utc_ms, 120);
+        assert!(files.get_by_id(original[1].id).unwrap().is_none());
+        assert!(files.get_by_id(original[2].id).unwrap().is_none());
+        assert_eq!(files.count().unwrap(), 3);
+        files.replace_indexed_for_local_day(day, &[]).unwrap();
+        files
+            .replace_indexed_for_local_day(day, &[indexed("新文件", "newer", 103)])
+            .unwrap();
+        assert!(files.get_by_id(refreshed.id).unwrap().is_none());
+        assert_eq!(files.count().unwrap(), 2);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn deleted_ntfs_file_id_cannot_be_reused_by_another_file() {
+        let files = Database::open(Path::new(":memory:")).unwrap().files();
+        let day = LocalDayRange::new(100, 200);
+        files.upsert(&indexed("文件", "before", 101)).unwrap();
+        let old = files.list_for_local_day(day).unwrap()[0].id;
+        files.delete_by_id(old).unwrap();
+        files.upsert(&indexed("文件", "after", 102)).unwrap();
+        assert!(files.get_by_id(old).unwrap().is_none());
+        assert_eq!(files.count().unwrap(), 1);
+    }
+
+    #[test]
+    fn workspace_joins_only_current_assessments_within_the_requested_range() {
+        let db = Database::open(Path::new(":memory:")).unwrap();
+        let files = db.files();
+        let day = LocalDayRange::new(100, 200);
+        let current = indexed("评估", "a", 100);
+        let changed = indexed("已修改", "b", 199);
+        let replaced = indexed("已替换", "c", 140);
+        let hidden = indexed("已移除", "d", 160);
+        files.upsert(&hidden).unwrap();
+        files.upsert(&indexed("明天", "e", 200)).unwrap();
+        files
+            .replace_indexed_for_local_day(day, &[current.clone(), changed, replaced])
+            .unwrap();
+        for record in [
+            current.clone(),
+            indexed("已修改", "b", 198),
+            indexed("已替换", "old", 140),
+        ] {
+            db.value_assessments()
+                .save(&FileValueAssessmentInput {
+                    canonical_path: record.canonical_path,
+                    file_identity: record.file_identity,
+                    modified_at_utc_ms: record.modified_at_utc_ms,
+                    status: "valuable".to_owned(),
+                    score: None,
+                    confidence: None,
+                    message: None,
+                })
+                .unwrap();
+        }
+        let (records, statuses) = files.list_workspace_for_local_day(day).unwrap();
+        let id = files
+            .get_by_identity(&current.canonical_path, "a")
+            .unwrap()
+            .unwrap()
+            .id;
+        assert_eq!(records.len(), 3);
+        assert!(
+            records
+                .iter()
+                .all(|r| r.modified_at_utc_ms < 200 && r.file_identity != "d")
+        );
+        assert_eq!(statuses.len(), 1);
+        assert_eq!(statuses[&id], "valuable");
+    }
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -150,21 +321,90 @@ impl FileRepository {
         })
     }
 
+    #[cfg(any(windows, test))]
+    fn has_index_on(
+        connection: &rusqlite::Connection,
+        day: LocalDayRange,
+    ) -> rusqlite::Result<bool> {
+        connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM file_records WHERE present_in_index=1
+             AND modified_at_utc_ms>=?1 AND modified_at_utc_ms<?2 AND source='本机 NTFS 索引')",
+            (day.start_utc_ms, day.next_start_utc_ms),
+            |row| row.get(0),
+        )
+    }
+
+    #[cfg(any(windows, test))]
+    pub(crate) fn has_cached_index(&self, day: LocalDayRange) -> Result<bool, AppError> {
+        self.database
+            .with_connection(|connection| Self::has_index_on(connection, day))
+    }
+
+    #[cfg(any(windows, test))]
+    pub(crate) fn publish_index_preview(
+        &self,
+        day: LocalDayRange,
+        records: &[FileRecordInput],
+    ) -> Result<usize, AppError> {
+        self.database.with_transaction(|transaction| {
+            // A concurrent full sync may have populated the day since the
+            // initial cache check. Never overwrite it or move an observation
+            // from another day if this sync subsequently fails.
+            if Self::has_index_on(transaction, day)? {
+                return Ok(0);
+            }
+            let mut insert = transaction.prepare_cached(
+                "INSERT INTO file_records(canonical_path,file_identity,modified_at_utc_ms,size_bytes,source)
+                 VALUES (?1,?2,?3,?4,?5)
+                 ON CONFLICT(canonical_path,file_identity) DO NOTHING",
+            )?;
+            let mut added = 0;
+            let range = day.start_utc_ms..day.next_start_utc_ms;
+            for record in records {
+                if !range.contains(&record.modified_at_utc_ms) {
+                    continue;
+                }
+                added += insert.execute((
+                    &record.canonical_path,
+                    &record.file_identity,
+                    record.modified_at_utc_ms,
+                    record.size_bytes,
+                    &record.source,
+                ))?;
+            }
+            Ok(added)
+        })
+    }
+
     pub fn replace_indexed_for_local_day(
         &self,
         day: LocalDayRange,
         records: &[FileRecordInput],
     ) -> Result<(), AppError> {
         self.database.with_transaction(|transaction| {
+            // The UI may still hold query IDs from before this refresh. Retire
+            // stale rows without recycling their SQLite rowids for other files.
             transaction.execute(
-                "DELETE FROM file_records WHERE modified_at_utc_ms >= ?1 AND modified_at_utc_ms < ?2 AND source IN ('本机文件','本机 NTFS 索引')",
+                "UPDATE file_records SET present_in_index=0
+                 WHERE present_in_index=1 AND modified_at_utc_ms >= ?1 AND modified_at_utc_ms < ?2
+                 AND source IN ('本机文件','本机 NTFS 索引')",
                 (day.start_utc_ms, day.next_start_utc_ms),
             )?;
+            let mut upsert = transaction.prepare_cached(
+                "INSERT INTO file_records(canonical_path,file_identity,modified_at_utc_ms,size_bytes,source)
+                 VALUES (?1,?2,?3,?4,?5)
+                 ON CONFLICT(canonical_path,file_identity) DO UPDATE SET
+                 modified_at_utc_ms=excluded.modified_at_utc_ms, size_bytes=excluded.size_bytes,
+                 source=excluded.source, present_in_index=1",
+            )?;
             for record in records {
-                transaction.execute(
-                    "INSERT INTO file_records(canonical_path,file_identity,modified_at_utc_ms,size_bytes,source) VALUES (?1,?2,?3,?4,?5) ON CONFLICT(canonical_path,file_identity) DO UPDATE SET modified_at_utc_ms=excluded.modified_at_utc_ms,size_bytes=excluded.size_bytes,source=excluded.source,present_in_index=1",
-                    (&record.canonical_path, &record.file_identity, record.modified_at_utc_ms, record.size_bytes, &record.source),
-                )?;
+                upsert.execute((
+                    &record.canonical_path,
+                    &record.file_identity,
+                    record.modified_at_utc_ms,
+                    record.size_bytes,
+                    &record.source,
+                ))?;
             }
             Ok(())
         })
@@ -239,6 +479,44 @@ impl FileRepository {
         })
     }
 
+    /// Build the tree from a single SQLite snapshot. The tree sorts its own
+    /// entries, so there is no need to sort all matching records here.
+    pub(crate) fn list_workspace_for_local_day(
+        &self,
+        day: LocalDayRange,
+    ) -> Result<WorkspaceRecords, AppError> {
+        self.database.with_connection(|connection| {
+            let mut statement = connection.prepare_cached(
+                "SELECT f.id, f.canonical_path, f.file_identity, f.modified_at_utc_ms,
+                        f.size_bytes, f.source, a.status
+                 FROM file_records f
+                 LEFT JOIN file_value_assessments a
+                   ON a.canonical_path=f.canonical_path AND a.file_identity=f.file_identity
+                   AND a.modified_at_utc_ms=f.modified_at_utc_ms
+                 WHERE f.present_in_index=1 AND f.modified_at_utc_ms >= ?1
+                   AND f.modified_at_utc_ms < ?2",
+            )?;
+            let mut files = Vec::new();
+            let mut statuses = HashMap::new();
+            let mut rows = statement.query((day.start_utc_ms, day.next_start_utc_ms))?;
+            while let Some(row) = rows.next()? {
+                let id = row.get(0)?;
+                if let Some(status) = row.get::<_, Option<String>>(6)? {
+                    statuses.insert(id, status);
+                }
+                files.push(FileRecord {
+                    id,
+                    canonical_path: row.get(1)?,
+                    file_identity: row.get(2)?,
+                    modified_at_utc_ms: row.get(3)?,
+                    size_bytes: row.get(4)?,
+                    source: row.get(5)?,
+                });
+            }
+            Ok((files, statuses))
+        })
+    }
+
     pub fn get_by_id(&self, id: i64) -> Result<Option<FileRecord>, AppError> {
         self.database.with_connection(|connection| {
             connection.query_row("SELECT id,canonical_path,file_identity,modified_at_utc_ms,size_bytes,source FROM file_records WHERE present_in_index=1 AND id = ?1", [id], |row| Ok(FileRecord { id: row.get(0)?, canonical_path: row.get(1)?, file_identity: row.get(2)?, modified_at_utc_ms: row.get(3)?, size_bytes: row.get(4)?, source: row.get(5)? })).optional()
@@ -258,9 +536,12 @@ impl FileRepository {
     pub fn delete_by_id(&self, id: i64) -> Result<(), AppError> {
         self.database.with_connection(|connection| {
             #[cfg(target_os = "macos")]
+            let indexed_source = crate::file_index::macos::MAC_INDEX_SOURCE;
+            #[cfg(not(target_os = "macos"))]
+            let indexed_source = "本机 NTFS 索引";
             if connection.execute(
                 "UPDATE file_records SET present_in_index=0 WHERE id=?1 AND source=?2",
-                (id, crate::file_index::macos::MAC_INDEX_SOURCE),
+                (id, indexed_source),
             )? > 0
             {
                 return Ok(());

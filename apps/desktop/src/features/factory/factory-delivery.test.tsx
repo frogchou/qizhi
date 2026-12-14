@@ -109,6 +109,128 @@ afterEach(() => {
 });
 
 describe("factory delivery", () => {
+  it.each([
+    ["feishu", "group", true],
+    ["feishu", "p2p", false],
+    ["email", undefined, false],
+  ] as const)(
+    "fences %s %s acceptance and retries the same revision",
+    async (source, chat, group) => {
+      const value = detail();
+      value.task.source_system = source;
+      value.intakeChatType = chat;
+      if (group) value.task.transaction_id = "group-only";
+      value.task.state = "awaiting_review";
+      value.task.revision_number = 0;
+      const submit = vi
+        .spyOn(factoryApi, "post")
+        .mockRejectedValueOnce(new Error("连接中断"))
+        .mockResolvedValueOnce({ state: "accepted" });
+      render(
+        <FactoryTaskDetail
+          detail={value}
+          tab="quality"
+          onTab={vi.fn()}
+          onAgent={vi.fn()}
+          onTransaction={vi.fn()}
+          onChange={vi.fn()}
+          refreshTask={vi.fn()}
+          stale={false}
+        />,
+      );
+      if (group) {
+        expect(screen.getByText("飞书群事务 · 本群共享")).toBeVisible();
+        expect(screen.queryByRole("button", { name: "group-only" })).toBeNull();
+      } else {
+        expect(screen.queryByText(/本群共享/)).toBeNull();
+      }
+      const button = screen.getByRole("button", {
+        name: group ? "验收并交付到本群" : "确认验收",
+      });
+      fireEvent.click(button);
+      await waitFor(() => expect(button).toBeEnabled());
+      fireEvent.click(button);
+      await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+      expect(submit.mock.calls[0]).toEqual([
+        "/v1/tasks/readme-analysis/review",
+        { decision: "accept", revisionNumber: 0, releaseToGroup: group },
+        { idempotencyKey: expect.any(String) },
+      ]);
+      expect(submit.mock.calls[1]).toEqual(submit.mock.calls[0]);
+      await waitFor(() => expect(button).toBeDisabled());
+    },
+  );
+  it.each([true, false])(
+    "submits supplementary files in the correct order context (channel=%s)",
+    async (channel) => {
+      const value = detail();
+      value.task.transaction_id = "t1";
+      value.task.source_system = channel ? "feishu" : "qizhi_desktop";
+      if (channel) value.intakeChatType = "group";
+      value.task.state = "awaiting_review";
+      value.currentReviewId = null;
+      const dialog = HTMLDialogElement.prototype;
+      const polyfill = typeof dialog.showModal !== "function";
+      if (polyfill) {
+        dialog.showModal = function () {
+          this.open = true;
+        };
+        dialog.close = function () {
+          this.open = false;
+        };
+      }
+      const upload = vi.spyOn(factoryApi, "uploadFile").mockResolvedValue({
+        id: "uploaded",
+        displayName: "方案.md",
+        originalFilename: "方案.md",
+        sizeBytes: 4,
+        sha256: "a".repeat(64),
+        mediaType: "text/markdown",
+        expiresAt: new Date(Date.now() + 600_000).toISOString(),
+      });
+      const post = vi.spyOn(factoryApi, "post").mockResolvedValue({
+        taskId: value.task.id,
+        decision: "amend",
+        revisionId: "revision",
+        revisionNumber: 2,
+      });
+      const ui = show(value, "quality");
+      try {
+        fireEvent.click(screen.getByRole("button", { name: "补充需求" }));
+        expect(!!screen.queryByText(/补充的附件会自动共享/)).toBe(!channel);
+        const file = new File(["test"], "方案.md");
+        fireEvent.change(screen.getByLabelText("选择本地附件"), {
+          target: { files: [file] },
+        });
+        const submit = screen.getByRole("button", { name: "提交补充需求" });
+        await waitFor(() => expect(submit).toBeEnabled());
+        expect(upload).toHaveBeenCalledWith(
+          file,
+          channel ? value.task.id : undefined,
+        );
+        fireEvent.click(submit);
+        await waitFor(() =>
+          expect(post).toHaveBeenCalledWith(
+            "/v1/tasks/readme-analysis/review",
+            {
+              decision: "amend",
+              message: "",
+              inputIds: ["uploaded"],
+              ...(channel ? { revisionNumber: 1 } : {}),
+            },
+            { idempotencyKey: expect.any(String) },
+          ),
+        );
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      } finally {
+        ui.unmount();
+        if (polyfill) {
+          Reflect.deleteProperty(dialog, "showModal");
+          Reflect.deleteProperty(dialog, "close");
+        }
+      }
+    },
+  );
   it.each(["plan", "delivery"] as const)(
     "renders model tables, headings, emphasis and source links in the %s drawer",
     (tab) => {

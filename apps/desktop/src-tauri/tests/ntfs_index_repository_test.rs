@@ -86,6 +86,17 @@ fn persists_an_index_page_and_returns_today_events() {
 
 #[test]
 fn rebuilds_a_candidate_path_from_ntfs_parent_references() {
+    assert_candidate_path(None, "", r"D:\work\weekly-report.docx");
+}
+
+#[test]
+fn stops_at_a_self_referencing_ntfs_root_after_visiting_it_once() {
+    assert_candidate_path(Some("5"), ".", r"D:\work\weekly-report.docx");
+    // A named self-parent exposes repeated visits that a "." root would hide.
+    assert_candidate_path(Some("5"), "root", r"D:\root\work\weekly-report.docx");
+}
+
+fn assert_candidate_path(root_parent: Option<&str>, root_name: &str, expected: &str) {
     let path = temporary_database_path("ntfs-candidate-path");
     let database = Database::open(&path).expect("database opens");
     let repository = database.ntfs_index();
@@ -99,8 +110,8 @@ fn rebuilds_a_candidate_path_from_ntfs_parent_references() {
             entries: vec![
                 IndexEntry {
                     file_reference_number: "5".to_owned(),
-                    parent_file_reference_number: None,
-                    name: String::new(),
+                    parent_file_reference_number: root_parent.map(str::to_owned),
+                    name: root_name.to_owned(),
                     is_directory: true,
                     file_attributes: 0x10,
                     size_bytes: None,
@@ -146,7 +157,7 @@ fn rebuilds_a_candidate_path_from_ntfs_parent_references() {
         .list_file_candidates_between(1_793_145_600_000, 1_793_232_000_000)
         .expect("candidates read");
     assert_eq!(candidates.len(), 1);
-    assert_eq!(candidates[0].canonical_path, r"D:\work\weekly-report.docx");
+    assert_eq!(candidates[0].canonical_path, expected);
     assert_eq!(candidates[0].size_bytes, Some(1024));
 
     drop(database);

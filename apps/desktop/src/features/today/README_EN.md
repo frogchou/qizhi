@@ -4,6 +4,11 @@
 
 This module turns local file activity into an actionable workspace: query Today or the previous five days, group by directory, search/filter, select in batches, run JEV value assessment, generate work summaries, upload to RAGFlow, and hand materials to a Codex project.
 
+On Windows, Today and Recent query the first local page while the NTFS index syncs. When the cache is empty and sync takes longer than 800 ms, an optional preview can show up to 200 available records. An initial index build may have no published records yet. Selections and expanded folders keep their current view until released. The root list and folder lists both support loading more entries.
+
+Recent covers the previous five local calendar days, excluding today. Each file shows its last change in that interval. Folders show the latest matching file change. Hover over the time to see the full local timestamp.
+
+- `useWorkspaceIndex.ts` shares active syncs across mounts and ignores stale callbacks.
 - `TodayPage.tsx`: page state, queries, selection, and cross-feature actions.
 - `WorkspaceTreeTable.tsx`: compact directory/file tree table and context menus.
 - `SummaryResultDialog.tsx`: streamed Markdown summaries, copy, save, and upload.

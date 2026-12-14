@@ -33,7 +33,8 @@ export type FactoryReadPath =
 export type FactoryWritePath =
   | "/v1/knowledge/knowledge_datasets_list"
   | typeof transactionRoot
-  | `${TransactionPath}/${"tasks" | "materials"}`
+  | `${TransactionPath}/${"tasks" | "materials" | "decisions"}`
+  | `${TransactionPath}/decisions/${string}/revoke`
   | Assembly
   | Resources
   | `${Assembly}/${string}/${"save" | "suggest" | "generate" | "delete" | "runs" | "publish"}`
@@ -124,7 +125,18 @@ export function validFactoryRoute(
     if (mark >= 0) return false;
     if (length === 1) return method === "GET" || method === "POST";
     if (!safeFactoryId(a)) return false;
+    if (a === "people") return length === 2 && method === "GET";
     if (length === 2) return method === "GET" || method === "PATCH";
+    if (b === "files")
+      return (
+        method === "GET" &&
+        safeFactoryId(c) &&
+        (length === 4 ||
+          (artifact &&
+            length === 6 &&
+            (d === "inputs" || d === "artifacts") &&
+            safeFactoryId(e)))
+      );
     if (b === "pages")
       return (
         method === "GET" &&
@@ -133,7 +145,14 @@ export function validFactoryRoute(
         /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(d)
       );
     if (method === "POST")
-      return length === 3 && (b === "tasks" || b === "materials");
+      return (
+        (length === 3 &&
+          (b === "tasks" || b === "materials" || b === "decisions")) ||
+        (length === 5 &&
+          b === "decisions" &&
+          safeFactoryId(c) &&
+          d === "revoke")
+      );
     return (
       artifact &&
       method === "GET" &&
@@ -235,6 +254,7 @@ export function validFactoryRoute(
     length === 1 ||
     (safeFactoryId(a) &&
       ((length === 3 && ["review", "stop", "approve"].includes(b)) ||
+        (length === 4 && b === "inputs" && c === "uploads") ||
         (length === 5 &&
           b === "interactions" &&
           safeFactoryId(c) &&

@@ -14,12 +14,16 @@ import type { TaskDetail, TaskInteraction } from "./factory-model";
 
 export function FactoryInteraction({
   taskId,
+  channel,
+  sharedFiles,
   question,
   artifacts = [],
   stale,
   onChange,
 }: {
   taskId: string;
+  channel?: boolean;
+  sharedFiles?: boolean;
   question: TaskInteraction;
   artifacts?: TaskDetail["artifacts"];
   stale: boolean;
@@ -34,7 +38,10 @@ export function FactoryInteraction({
   const schema = question.responseSchema ?? read.data?.responseSchema;
   const [entries, setEntries] = useState<Record<string, string>>({}),
     [submitted, setSubmitted] = useState(false);
-  const attachments = useFactoryAttachments(),
+  const attachments = useFactoryAttachments(
+      undefined,
+      channel ? taskId : undefined,
+    ),
     request = useRequestId(),
     action = useAction(onChange);
   const fileAction = useAction();
@@ -86,7 +93,11 @@ export function FactoryInteraction({
       )}
       {schema && (
         <>
-          <FactoryAttachments attachments={attachments} disabled={busy} />
+          <FactoryAttachments
+            attachments={attachments}
+            sharedFiles={sharedFiles}
+            disabled={busy}
+          />
           <button
             className="ui-action ui-primary"
             disabled={

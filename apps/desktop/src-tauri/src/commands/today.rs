@@ -232,20 +232,11 @@ pub fn current_day_bounds() -> (i64, i64) {
     (start.timestamp_millis(), end.timestamp_millis())
 }
 
-#[cfg(not(target_os = "macos"))]
 fn recent_day_bounds(days: u8) -> (i64, i64) {
-    let (today_start, _) = current_day_bounds();
-    let days = i64::from(days.clamp(1, 5));
-    (today_start - days * 24 * 60 * 60 * 1_000, today_start)
+    recent_day_bounds_at(Local::now().date_naive(), days)
 }
 
-#[cfg(target_os = "macos")]
-fn recent_day_bounds(days: u8) -> (i64, i64) {
-    mac_recent_day_bounds(Local::now().date_naive(), days)
-}
-
-#[cfg(target_os = "macos")]
-fn mac_recent_day_bounds(today: chrono::NaiveDate, days: u8) -> (i64, i64) {
+fn recent_day_bounds_at(today: chrono::NaiveDate, days: u8) -> (i64, i64) {
     let start = today
         .checked_sub_days(chrono::Days::new(u64::from(days.clamp(1, 5))))
         .expect("past local calendar day");
@@ -438,32 +429,37 @@ fn build_workspace_query(
     .map_err(|_| "扫描目录无效，请在设置中重新保存。".to_owned())?;
     let policy = ScanPolicy::for_roots(exclusions, roots.clone());
     let file_filter = FileTypeFilter::new(saved_rules.file_categories.clone());
-    let records = match indexed {
-        Some(records) => records,
+    let (records, mut value_statuses) = match indexed {
+        Some(records) => {
+            // macOS can publish only partially covered roots. Keep its supplied
+            // records authoritative rather than reviving other cached paths.
+            let statuses = state
+                .database
+                .value_assessments()
+                .list_current_for_files(&records)
+                .map_err(|_| "无法读取文件价值评估状态。".to_owned())?
+                .into_iter()
+                .map(|(file_id, assessment)| (file_id, assessment.status))
+                .collect();
+            (records, statuses)
+        }
         None => state
             .database
             .files()
-            .list_for_local_day(workspace_day_range(input.scope, input.days))
+            .list_workspace_for_local_day(workspace_day_range(input.scope, input.days))
             .map_err(|_| "无法读取本地工作文件索引。".to_owned())?,
     };
     let files = records
         .into_iter()
         .filter(|file| is_visible_today_file(file, &file_filter, &policy))
         .collect::<Vec<_>>();
-    let allowed_roots = if roots.is_empty() && cfg!(target_os = "macos") {
-        // An empty, partially covered Mac workspace still needs a query ID for the current view.
+    let allowed_roots = if roots.is_empty() {
+        // With every configured root excluded or unavailable, the active
+        // policy above rejects all files. Only the empty tree needs roots.
         saved_rules.allowed_roots.clone()
     } else {
         roots.iter().map(|root| display_path(&root.0)).collect()
     };
-    let mut value_statuses = state
-        .database
-        .value_assessments()
-        .list_current_for_files(&files)
-        .map_err(|_| "无法读取文件价值评估状态。".to_owned())?
-        .into_iter()
-        .map(|(file_id, assessment)| (file_id, assessment.status))
-        .collect::<std::collections::HashMap<_, _>>();
     let document_filter = FileTypeFilter::new(vec![FileCategory::Documents]);
     for file in &files {
         if !document_filter.allows(Path::new(&file.canonical_path)) {
@@ -493,7 +489,16 @@ pub fn expand_workspace_query(
     directory_id: &str,
     cursor: usize,
 ) -> Result<WorkspacePage, String> {
-    let page = page_with_current_scan_rules(state, query_id, Some(directory_id), cursor)?;
+    expand_workspace_page(state, query_id, Some(directory_id), cursor)
+}
+
+fn expand_workspace_page(
+    state: &AppState,
+    query_id: &str,
+    directory_id: Option<&str>,
+    cursor: usize,
+) -> Result<WorkspacePage, String> {
+    let page = page_with_current_scan_rules(state, query_id, directory_id, cursor)?;
     #[cfg(target_os = "macos")]
     {
         use crate::file_index::macos::can_list_parents;
@@ -599,6 +604,83 @@ pub fn workspace_directory_path(
     Ok(path)
 }
 
+/// The Windows tree view reads paged queries directly. Do not build or send a
+/// second copy of every file (and its clusters) just to signal completion.
+#[tauri::command]
+pub async fn sync_workspace_index(
+    state: State<'_, AppState>,
+    scope: WorkspaceScope,
+    preview: tauri::ipc::Channel<usize>,
+) -> Result<(), String> {
+    #[cfg(not(windows))]
+    {
+        let _ = (state, scope, preview);
+        Err("此平台使用工作目录快照。".to_owned())
+    }
+    #[cfg(windows)]
+    {
+        let state = state.inner().clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let (roots, exclusions, categories) =
+                rules(&state).map_err(|error| error.remediation)?;
+            let range = workspace_day_range(scope, Some(5));
+            let files = state.database.files();
+            let save_error = |_| "无法保存本地 NTFS 索引结果。".to_owned();
+            if roots.is_empty() {
+                return files
+                    .replace_indexed_for_local_day(range, &[])
+                    .map_err(save_error);
+            }
+            let request = IndexRefresh {
+                period: match scope {
+                    WorkspaceScope::Today => IndexPeriod::Today,
+                    WorkspaceScope::Recent => IndexPeriod::Recent,
+                },
+                range,
+                roots: &roots,
+                exclusions: &exclusions,
+                categories: &categories,
+            };
+            let cold = !files
+                .has_cached_index(range)
+                .map_err(|_| "无法读取本地 NTFS 索引。".to_owned())?;
+            state.logger.info(
+                "today-index",
+                &format!("synchronizing {scope:?} workspace, cold={cold}"),
+            );
+            let result = if cold {
+                state.file_index.refresh_with_preview(request, |partial| {
+                    let added = files
+                        .publish_index_preview(range, &partial.records)
+                        .unwrap_or_default();
+                    if added > 0 {
+                        let _ = preview.send(added);
+                    }
+                })
+            } else {
+                state.file_index.refresh_range(request)
+            };
+            let snapshot = result.map_err(|error| {
+                state.logger.error("today-index", &error.to_string());
+                error.to_string()
+            })?;
+            files
+                .replace_indexed_for_local_day(range, &snapshot.records)
+                .map_err(save_error)?;
+            state.logger.info(
+                "today-index",
+                &format!(
+                    "synchronized {scope:?} workspace, {} files",
+                    snapshot.records.len()
+                ),
+            );
+            Ok(())
+        })
+        .await
+        .map_err(|_| "更新本地索引时发生意外错误。".to_owned())?
+    }
+}
+
 #[tauri::command]
 pub async fn query_today_workspace(
     state: State<'_, AppState>,
@@ -624,12 +706,12 @@ pub async fn query_today_workspace(
 pub async fn expand_today_workspace(
     state: State<'_, AppState>,
     query_id: String,
-    directory_id: String,
+    directory_id: Option<String>,
     cursor: usize,
 ) -> Result<WorkspacePage, String> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        expand_workspace_query(&state, &query_id, &directory_id, cursor)
+        expand_workspace_page(&state, &query_id, directory_id.as_deref(), cursor)
     })
     .await
     .map_err(|_| "无法展开工作文件目录。".to_owned())?
@@ -921,16 +1003,28 @@ mod tests {
         assert!(end > start);
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
-    fn macos_past_range_uses_calendar_midnight_across_daylight_saving() {
+    fn past_range_uses_calendar_midnight_across_daylight_saving() {
         let today = chrono::NaiveDate::from_ymd_opt(2026, 3, 9).unwrap();
-        let (start, end) = super::mac_recent_day_bounds(today, 1);
+        let (start, end) = super::recent_day_bounds_at(today, 1);
         let start = Local.timestamp_millis_opt(start).single().unwrap();
         let end = Local.timestamp_millis_opt(end).single().unwrap();
         assert_eq!(start.date_naive(), today.pred_opt().unwrap());
         assert_eq!(end.date_naive(), today);
         assert_eq!((start.hour(), end.hour()), (0, 0));
+    }
+
+    #[test]
+    fn past_range_covers_at_most_five_completed_dates_across_new_year() {
+        let today = chrono::NaiveDate::from_ymd_opt(2027, 1, 3).unwrap();
+        for (days, first) in [(0, "2027-01-02"), (5, "2026-12-29"), (9, "2026-12-29")] {
+            let (start, end) = super::recent_day_bounds_at(today, days);
+            let first = first.parse::<chrono::NaiveDate>().unwrap();
+            let start = Local.timestamp_millis_opt(start).single().unwrap();
+            let end = Local.timestamp_millis_opt(end).single().unwrap();
+            assert_eq!(start.naive_local(), first.and_hms_opt(0, 0, 0).unwrap());
+            assert_eq!(end.naive_local(), today.and_hms_opt(0, 0, 0).unwrap());
+        }
     }
 
     #[test]

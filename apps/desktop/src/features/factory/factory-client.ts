@@ -446,6 +446,17 @@ export type LocalUpload = {
   upload: UploadReceipt | null;
   error: string | null;
 };
+async function browserTransactionDownload(path: string, fileName: string) {
+  const blob = await browserFetch(
+    "GET",
+    path,
+    activeBrowserToken(),
+    (r) => r.blob(),
+    { artifact: true },
+  );
+  return downloadBlob(blob, fileName);
+}
+
 function downloadBlob(blob: Blob, fileName: string) {
   const link = document.createElement("a");
   const url = URL.createObjectURL(blob);
@@ -609,20 +620,25 @@ export const factoryApi = {
       fileName,
     );
   },
-  async pickUploads(): Promise<LocalUpload[]> {
+  async pickUploads(taskId?: string): Promise<LocalUpload[]> {
     if (!isDesktop()) throw new Error("此入口需要栖知桌面端。");
-    return invoke<LocalUpload[]>("factory_pick_uploads");
+    return invoke<LocalUpload[]>("factory_pick_uploads", { taskId });
   },
-  async uploadBasket(itemId: string): Promise<UploadReceipt> {
+  async uploadBasket(itemId: string, taskId?: string): Promise<UploadReceipt> {
     if (!isDesktop()) throw new Error("资料筐需要栖知桌面端。");
-    return invoke<UploadReceipt>("factory_upload_basket_item", { itemId });
+    return invoke<UploadReceipt>("factory_upload_basket_item", {
+      itemId,
+      taskId,
+    });
   },
-  async uploadFile(file: File): Promise<UploadReceipt> {
+  async uploadFile(file: File, taskId?: string): Promise<UploadReceipt> {
     const data = new FormData();
     data.append("file", file, file.name);
     return browserFetch(
       "POST",
-      "/v1/task-inputs/uploads",
+      taskId === undefined
+        ? "/v1/task-inputs/uploads"
+        : `/v1/tasks/${encodeURIComponent(taskId)}/inputs/uploads`,
       activeBrowserToken(),
       async (response) => {
         const { upload } = (await response.json()) as { upload: UploadReceipt };
@@ -645,6 +661,25 @@ export const factoryApi = {
       ? invoke<T>("factory_request", { method: "PATCH", path, body })
       : browserJson<T>("PATCH", path, activeBrowserToken(), body);
   },
+  async downloadTransactionFile(
+    transactionId: string,
+    taskId: string,
+    kind: "inputs" | "artifacts",
+    fileId: string,
+    fileName: string,
+  ): Promise<boolean> {
+    const path = `${transactionRoot}/${transactionId}/files/${taskId}/${kind}/${fileId}`;
+    if (!validFactoryRoute("GET", path, true)) throw new Error(invalidRoute);
+    if (isDesktop())
+      return invoke<boolean>("factory_download_transaction_file", {
+        transactionId,
+        taskId,
+        kind,
+        fileId,
+        fileName,
+      });
+    return browserTransactionDownload(path, fileName);
+  },
   async downloadTransactionResult(
     transactionId: string,
     memoryId: string,
@@ -660,14 +695,7 @@ export const factoryApi = {
         index,
         fileName,
       });
-    const blob = await browserFetch(
-      "GET",
-      path,
-      activeBrowserToken(),
-      (r) => r.blob(),
-      { artifact: true },
-    );
-    return downloadBlob(blob, fileName);
+    return browserTransactionDownload(path, fileName);
   },
   async post<T>(
     path: FactoryWritePath,

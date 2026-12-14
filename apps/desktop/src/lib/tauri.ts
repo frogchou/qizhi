@@ -147,10 +147,14 @@ export interface QizhiCommands {
   getTodayScanStatus?(): Promise<TodayScanStatus>;
   refreshToday(): Promise<TodaySnapshot>;
   evaluateTodayFiles?(fileIds: number[]): Promise<FileValueResult[]>;
+  syncWorkspaceIndex?(
+    scope: WorkspaceQueryInput["scope"],
+    onPreview: () => void,
+  ): Promise<void>;
   queryTodayWorkspace?(input: WorkspaceQueryInput): Promise<WorkspacePage>;
   expandTodayWorkspace?(
     queryId: string,
-    directoryId: string,
+    directoryId: string | null,
     cursor: number,
   ): Promise<WorkspacePage>;
   resolveTodayWorkspaceSelection?(
@@ -971,6 +975,11 @@ export const tauriCommands: QizhiCommands = {
   getTodayScanStatus: () => invoke("get_today_scan_status"),
   refreshToday: () => invoke("refresh_today"),
   evaluateTodayFiles: (fileIds) => invoke("evaluate_today_files", { fileIds }),
+  syncWorkspaceIndex: (scope, onPreview) => {
+    const preview = new Channel<number>();
+    preview.onmessage = onPreview;
+    return invoke<void>("sync_workspace_index", { scope, preview });
+  },
   queryTodayWorkspace: (input) => invoke("query_today_workspace", { input }),
   expandTodayWorkspace: (queryId, directoryId, cursor) =>
     invoke("expand_today_workspace", { queryId, directoryId, cursor }),

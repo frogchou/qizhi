@@ -6,7 +6,16 @@ import {
 import { AddToBasketButton } from "../materials/MaterialBasket";
 import { ControlIcon } from "../../components/ControlIcon";
 import "./today-actions.css";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { WorkspaceTime } from "./WorkspaceTime";
+import { useWorkspaceIndex } from "./useWorkspaceIndex";
 
 import { FileTypeIcon } from "../../components/FileTypeIcon";
 import { FeedbackNotice, useFeedback } from "../../components/FeedbackNotice";
@@ -38,11 +47,19 @@ function filename(path: string) {
   const parts = path.startsWith("/") ? path.split("/") : path.split(/[/\\]/);
   return parts[parts.length - 1] ?? path;
 }
-function formatTime(epoch: number) {
-  return new Intl.DateTimeFormat("zh-CN", {
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(epoch));
+function recentDates() {
+  const day = new Date();
+  const label = (offset: number) => {
+    const d = new Date(
+      day.getFullYear(),
+      day.getMonth(),
+      day.getDate() - offset,
+    );
+    const year =
+      d.getFullYear() === day.getFullYear() ? "" : d.getFullYear() + "年";
+    return year + (d.getMonth() + 1) + "月" + d.getDate() + "日";
+  };
+  return label(5) + "至" + label(1);
 }
 function formatBytes(bytes: number) {
   return bytes < 1024
@@ -80,8 +97,9 @@ function wildcardMatches(value: string, query: string) {
   return new RegExp(`^${pattern}$`, "i").test(value);
 }
 
-type FileMenu = { id: number; x: number; y: number };
-type UploadDialogState = { fileId: number };
+type UploadFile = Pick<TodayFile, "canonicalPath" | "sizeBytes">;
+type FileMenu = { id: number; x: number; y: number; file?: UploadFile };
+type UploadDialogState = { fileId: number; file?: UploadFile };
 type WorkspaceView = "today" | "recent";
 
 function readableError(error: unknown, fallback: string) {
@@ -225,6 +243,10 @@ export function TodayPage({
   const isMac = commands.desktopPlatform === "macos";
   const [snapshot, setSnapshot] = useState<TodaySnapshot | null>(null);
   const [view, setView] = useState<WorkspaceView>("today");
+  const index = useWorkspaceIndex(commands, view);
+  const [directoryOpen, setDirectoryOpen] = useState(false);
+  const [waitingPage, setWaitingPage] = useState<WorkspacePage | null>(null);
+  const [queryError, setQueryError] = useState("");
   const coverage = snapshot?.state === "ready" ? snapshot.coverage : undefined;
   const indexBuilding = coverage?.some((root) => root.state === "building");
   const indexPending =
@@ -239,7 +261,7 @@ export function TodayPage({
   const [workspacePage, setWorkspacePage] = useState<WorkspacePage | null>(
     null,
   );
-  const [workspaceLoading, setWorkspaceLoading] = useState(false);
+  const [workspaceLoading, setWorkspaceLoading] = useState(index.enabled);
   const [summaryTemplates, setSummaryTemplates] = useState<
     SummaryPromptTemplate[]
   >([]);
@@ -254,7 +276,8 @@ export function TodayPage({
     preparation: WorkSummaryPreparation;
     selection: WorkSummarySelectionInput;
   } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [snapshotBusy, setBusy] = useState(false);
+  const busy = index.enabled ? index.busy : snapshotBusy;
   const notify = useFeedback();
   const [scanStatus, setScanStatus] = useState<TodayScanStatus | null>(null);
   const [query, setQuery] = useState("");
@@ -345,6 +368,7 @@ export function TodayPage({
   }
 
   useEffect(() => {
+    if (index.enabled) return;
     let active = true;
     commands
       .getTodaySnapshot()
@@ -372,7 +396,7 @@ export function TodayPage({
     return () => {
       active = false;
     };
-  }, [commands]);
+  }, [commands, index.enabled]);
   useEffect(() => {
     commands
       .getSummarySettings?.()
@@ -413,7 +437,7 @@ export function TodayPage({
     );
   }, [snapshot]);
   useEffect(() => {
-    if (!busy || !commands.getTodayScanStatus) return;
+    if (!snapshotBusy || !commands.getTodayScanStatus) return;
     let active = true;
     const loadStatus = async () => {
       try {
@@ -459,7 +483,7 @@ export function TodayPage({
       active = false;
       window.clearInterval(timer);
     };
-  }, [busy, commands, followingExistingScan]);
+  }, [snapshotBusy, commands, followingExistingScan]);
   useEffect(() => {
     if (!fileMenu) return;
     const close = () => setFileMenu(null);
@@ -482,11 +506,36 @@ export function TodayPage({
       setFileMenu((current) => (current ? { ...current, x, y } : current));
     }
   }, [fileMenu]);
+  // Never swap a query underneath an active selection, dialog or expanded
+  // folder. It may refer to different files after an index refresh.
+  const reading =
+    directoryOpen ||
+    selectedFileIds.size > 0 ||
+    selectedDirectoryIds.size > 0 ||
+    !!fileMenu ||
+    !!uploadDialog ||
+    !!codexHandoff ||
+    summaryBusy ||
+    manualEvaluationBusy;
+  const publishPage = useEffectEvent((page: WorkspacePage) => {
+    if (index.enabled && reading && workspacePage) {
+      setWaitingPage(page);
+    } else {
+      setWorkspacePage(page);
+      setWaitingPage(null);
+      setSelectedDirectoryIds(new Set());
+    }
+  });
+  useEffect(() => {
+    if (waitingPage && !reading) {
+      setWorkspacePage(waitingPage);
+      setWaitingPage(null);
+    }
+  }, [waitingPage, reading]);
   useEffect(() => {
     if (
       !commands.queryTodayWorkspace ||
-      !snapshot ||
-      snapshot.state !== "ready"
+      (!index.enabled && snapshot?.state !== "ready")
     ) {
       return;
     }
@@ -494,11 +543,14 @@ export function TodayPage({
     const changed = key !== queryKey.current;
     queryKey.current = key;
     if (changed) {
+      setDirectoryOpen(false);
+      setWaitingPage(null);
       setWorkspacePage(null);
       setSelectedFileIds(new Set());
       setSelectedDirectoryIds(new Set());
     }
     setWorkspaceLoading(true);
+    setQueryError("");
     let active = true;
     const timer = window.setTimeout(
       async () => {
@@ -507,11 +559,12 @@ export function TodayPage({
             workspaceQueryInput(view, category, query, sort),
           );
           if (!active) return;
-          setWorkspacePage(page);
-          setSelectedDirectoryIds(new Set());
+          publishPage(page);
         } catch (error) {
           if (active) {
-            notifyError(readableError(error, "无法整理工作文件目录。"));
+            const reason = readableError(error, "无法整理工作文件目录。");
+            if (index.enabled) setQueryError(reason);
+            else notifyError(reason);
           }
         } finally {
           if (active) {
@@ -529,9 +582,22 @@ export function TodayPage({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [category, commands, query, snapshot, sort, view]);
+  }, [
+    category,
+    commands,
+    query,
+    snapshot,
+    sort,
+    view,
+    index.enabled,
+    index.generation,
+  ]);
 
   async function refresh(target = viewRef.current) {
+    if (index.enabled) {
+      index.refresh();
+      return;
+    }
     setBusy(true);
     notify(null);
     setScanStatus(null);
@@ -587,6 +653,13 @@ export function TodayPage({
     setSelectedFileIds(new Set());
     setSelectedDirectoryIds(new Set());
     setWorkspacePage(null);
+    setWaitingPage(null);
+    setDirectoryOpen(false);
+    setFileMenu(null);
+    if (index.enabled) {
+      setWorkspaceLoading(true);
+      return;
+    }
     if (next === "today") {
       try {
         const todaySnapshot = await commands.getTodaySnapshot();
@@ -629,7 +702,8 @@ export function TodayPage({
   }
 
   const filteredFiles = useMemo(() => {
-    if (!snapshot || snapshot.state !== "ready") return [];
+    if (commands.queryTodayWorkspace || !snapshot || snapshot.state !== "ready")
+      return [];
     const collator = new Intl.Collator("zh-CN", { sensitivity: "base" });
     const [field, direction] = sort.split("-");
     const factor = direction === "asc" ? 1 : -1;
@@ -662,7 +736,7 @@ export function TodayPage({
         }
         return factor * (left.modifiedAtUtcMs - right.modifiedAtUtcMs);
       });
-  }, [category, query, snapshot, sort]);
+  }, [category, commands.queryTodayWorkspace, query, snapshot, sort]);
 
   const candidates = useMemo(
     () =>
@@ -715,6 +789,8 @@ export function TodayPage({
     setSelectedFileIds(new Set());
     setSelectedDirectoryIds(new Set());
     setWorkspacePage(null);
+    setWaitingPage(null);
+    setDirectoryOpen(false);
     setWorkspaceLoading(true);
   }
 
@@ -767,6 +843,8 @@ export function TodayPage({
         const page = await commands.queryTodayWorkspace(
           workspaceQueryInput(view, category, query, sort),
         );
+        setWaitingPage(null);
+        setDirectoryOpen(false);
         setWorkspacePage(page);
       }
       const failures = results.filter((result) => result.status === "评估失败");
@@ -942,7 +1020,10 @@ export function TodayPage({
           return;
         await commands.deleteFile(id);
         setSelected(null);
-        if (isMac) {
+        if (index.enabled) {
+          clearWorkspaceSelections();
+          index.reread();
+        } else if (isMac) {
           const target = viewRef.current;
           const updated =
             target === "recent"
@@ -988,7 +1069,10 @@ export function TodayPage({
     }
     try {
       const filtered = await commands.excludeFileDirectory(id);
-      setSnapshot(filtered);
+      if (index.enabled) {
+        clearWorkspaceSelections();
+        index.reread();
+      } else setSnapshot(filtered);
       setSelected(null);
       notify("已屏蔽该目录；该目录下的文件已从今日列表隐藏。", "success");
     } catch (error) {
@@ -996,9 +1080,9 @@ export function TodayPage({
     }
   }
 
-  async function openUploadDialog(id: number) {
+  async function openUploadDialog(id: number, file?: UploadFile) {
     setFileMenu(null);
-    setUploadDialog({ fileId: id });
+    setUploadDialog({ fileId: id, file });
     setDatasetId("");
     setParentPath("");
     setStartParsing(true);
@@ -1046,7 +1130,9 @@ export function TodayPage({
   }
 
   const uploadFile = uploadDialog
-    ? (snapshot?.files.find((file) => file.id === uploadDialog.fileId) ?? null)
+    ? (uploadDialog.file ??
+      snapshot?.files.find((file) => file.id === uploadDialog.fileId) ??
+      null)
     : null;
 
   const workspaceTabs = (
@@ -1072,13 +1158,13 @@ export function TodayPage({
     </div>
   );
 
-  if (!snapshot)
+  if (!index.enabled && !snapshot)
     return (
       <section className="page loading">
         <p>正在读取今日文件…</p>
       </section>
     );
-  if (snapshot.state === "unavailable")
+  if (snapshot?.state === "unavailable")
     return (
       <section className="page">
         <header className="page-header">
@@ -1111,7 +1197,7 @@ export function TodayPage({
               ? isMac
                 ? "查看允许扫描的工作文件夹中今天有变动的文件。"
                 : "基于 NTFS 变更记录发现今天新建或修改的文件，内容尚未分析。"
-              : "按修改时间发现，内容尚未分析。"}
+              : `${recentDates()}，不含今天。每个文件显示这段时间内最近一次修改。`}
           </p>
         </div>
         <div className="header-actions today-selection-toolbar">
@@ -1222,15 +1308,34 @@ export function TodayPage({
         </details>
       ) : null}
       <FeedbackNotice
-        message={busy ? scanNotice() : null}
+        message={snapshotBusy ? scanNotice() : null}
         tone={scanStatus?.state === "failed" ? "error" : "info"}
       />
       <div className="today-layout">
         <div className="file-panel">
           <div className="panel-title">
             <span>{view === "today" ? "今日变动" : "过去 5 天"}</span>
+            {index.enabled ? (
+              <span className="workspace-sync" role="status">
+                {index.busy
+                  ? "正在同步索引…"
+                  : waitingPage
+                    ? selectedFileIds.size || selectedDirectoryIds.size
+                      ? "已保留选择，操作完成后更新"
+                      : directoryOpen
+                        ? "收起目录后更新列表"
+                        : "操作完成后更新列表"
+                    : null}
+              </span>
+            ) : null}
             <span>
-              {workspacePage?.totalFileCount ?? visibleFiles.length} 个文件 ·{" "}
+              {index.enabled &&
+              !workspacePage?.entries.length &&
+              (busy || workspaceLoading)
+                ? "正在读取"
+                : (workspacePage?.totalFileCount ?? visibleFiles.length) +
+                  " 个文件"}{" "}
+              ·{" "}
               {!jevEnabled
                 ? "价值评估未启用 · "
                 : view === "today"
@@ -1293,12 +1398,30 @@ export function TodayPage({
               </button>
             ) : null}
           </div>
+          {index.enabled && (queryError || index.error) ? (
+            <p role="alert" className="workspace-index-error">
+              {queryError || index.error}
+              {workspacePage?.entries.length ? "　已保留本地列表。" : ""}
+            </p>
+          ) : null}
           {commands.queryTodayWorkspace ? (
-            workspaceLoading && !workspacePage ? (
+            index.enabled &&
+            !workspacePage?.entries.length &&
+            (busy || workspaceLoading) ? (
+              <p className="empty" role="status">
+                {busy
+                  ? view === "today"
+                    ? "正在查找今天修改的文件…"
+                    : "正在查找过去五天修改的文件…"
+                  : "正在整理目录结构…"}
+              </p>
+            ) : workspaceLoading && !workspacePage ? (
               <p className="empty">正在整理目录结构…</p>
             ) : workspacePage && workspacePage.entries.length > 0 ? (
               <WorkspaceTreeTable
                 key={workspacePage.queryId}
+                view={view}
+                onExpandedChange={setDirectoryOpen}
                 commands={commands}
                 disabled={summaryBusy || manualEvaluationBusy}
                 onDirectorySelection={(id, checked) =>
@@ -1309,9 +1432,9 @@ export function TodayPage({
                     return next;
                   })
                 }
-                onFileContextMenu={(id, x, y) => {
+                onFileContextMenu={(id, x, y, file) => {
                   setSelected(id);
-                  setFileMenu({ id, x, y });
+                  setFileMenu({ id, x, y, file });
                 }}
                 onFileSelection={(id, checked) =>
                   setSelectedFileIds((current) => {
@@ -1323,7 +1446,7 @@ export function TodayPage({
                 }
                 onNotice={notify}
                 onOpenFile={(id) => void fileAction("open", id)}
-                onUploadFile={(id) => void openUploadDialog(id)}
+                onUploadFile={(id, file) => void openUploadDialog(id, file)}
                 page={workspacePage}
                 selectedDirectoryIds={selectedDirectoryIds}
                 selectedFileIds={selectedFileIds}
@@ -1337,14 +1460,14 @@ export function TodayPage({
                       : "manual"
                 }
               />
-            ) : (
+            ) : index.enabled && (index.error || queryError) ? null : (
               <p className="empty">{emptyWorkspaceMessage(view, category)}</p>
             )
           ) : visibleFiles.length === 0 ? (
             <p className="empty">{emptyWorkspaceMessage(view, category)}</p>
           ) : (
             <div className="file-table-wrap">
-              <table className="file-table">
+              <table className="file-table" data-view={view}>
                 <thead>
                   <tr>
                     <th scope="col">
@@ -1379,7 +1502,7 @@ export function TodayPage({
                           )
                         }
                       >
-                        创建时间
+                        修改时间
                       </button>
                     </th>
                     <th scope="col">来源</th>
@@ -1431,7 +1554,10 @@ export function TodayPage({
                         <strong>{filename(file.canonicalPath)}</strong>
                       </td>
                       <td>
-                        <time>{formatTime(file.modifiedAtUtcMs)}</time>
+                        <WorkspaceTime
+                          view={view}
+                          epoch={file.modifiedAtUtcMs}
+                        />
                       </td>
                       <td className="source-cell">{file.source}</td>
                       <td>
@@ -1535,7 +1661,7 @@ export function TodayPage({
           </button>
           <button
             role="menuitem"
-            onClick={() => void openUploadDialog(fileMenu.id)}
+            onClick={() => void openUploadDialog(fileMenu.id, fileMenu.file)}
           >
             上传到知识库
           </button>

@@ -1,6 +1,7 @@
 import { useFeedback } from "../../components/FeedbackNotice";
 import { useState } from "react";
 import { factoryApi } from "./factory-client";
+import { useRequestId } from "./assembly-model";
 import { FactoryDelivery } from "./FactoryDelivery";
 import { TaskMarkdown } from "./TaskMarkdown";
 import { WorkOrderNotes } from "./WorkOrderNotes";
@@ -24,6 +25,14 @@ import {
   type TaskDetail,
   type TaskTab,
 } from "./factory-model";
+
+function isChannelOrder(detail: TaskDetail) {
+  return (
+    Boolean(detail.intakeChatType) ||
+    detail.task.source_system === "feishu" ||
+    detail.task.source_system === "email"
+  );
+}
 
 const tabs: [TaskTab, string][] = [
   ["plan", "任务编排"],
@@ -212,10 +221,12 @@ function Plan({ detail, onAgent }: { detail: TaskDetail; onAgent: OpenAgent }) {
 }
 function Quality({
   detail,
+  sharedFiles,
   onChange,
   stale,
 }: {
   detail: TaskDetail;
+  sharedFiles: boolean;
   onChange: () => void;
   stale: boolean;
 }) {
@@ -245,14 +256,31 @@ function Quality({
       ),
     );
   const stamp = latest?.id ?? detail.task.updated_at;
+  const group = detail.intakeChatType === "group";
+  const channelRevision = isChannelOrder(detail)
+    ? (detail.task.revision_number ?? 0)
+    : undefined;
+  const request = useRequestId();
   function review(decision: "accept" | "supplement") {
     void action.run(async () => {
-      await factoryApi.post(`/v1/tasks/${encodeURIComponent(id)}/review`, {
-        decision,
-        ...(latest ? { reviewId: latest.id } : {}),
-      });
+      const path = `/v1/tasks/${encodeURIComponent(id)}/review` as const;
+      const body = { decision, ...(latest ? { reviewId: latest.id } : {}) };
+      if (channelRevision !== undefined) {
+        const channelBody = {
+          ...body,
+          revisionNumber: channelRevision,
+          releaseToGroup: group && decision === "accept",
+        };
+        await factoryApi.post(path, channelBody, {
+          idempotencyKey: request.forPayload(channelBody, id),
+        });
+        request.confirmed(id);
+      } else {
+        await factoryApi.post(path, body);
+      }
       setSubmitted(stamp);
-      return decision === "accept" ? "已确认验收" : "已提交补查";
+      if (decision === "supplement") return "已提交补查";
+      return group ? "已确认验收，等待投递到原飞书群。" : "已确认验收";
     });
   }
   return (
@@ -280,7 +308,7 @@ function Quality({
               disabled={action.busy || stale || submitted === stamp}
               onClick={() => review("accept")}
             >
-              确认验收
+              {group ? "验收并交付到本群" : "确认验收"}
             </button>
             {supplement && (
               <button
@@ -316,6 +344,8 @@ function Quality({
         <RevisionForm
           key={id + stamp + editor}
           taskId={id}
+          channelRevision={channelRevision}
+          sharedFiles={sharedFiles}
           reviewId={latest?.id ?? null}
           decision={editor}
           stale={stale}
@@ -740,6 +770,8 @@ export function FactoryTaskDetail({
   const isTrial =
     detail.isAssemblyTrial ??
     detail.nodes.some((node) => node.agent_id === "mg-assembly-trial");
+  const channel = isChannelOrder(detail);
+  const sharedFiles = Boolean(task.transaction_id && !channel && !isTrial);
   const kind =
     detail.workOrderKind ??
     (task.transaction_id
@@ -769,8 +801,10 @@ export function FactoryTaskDetail({
           ],
           [
             "所属事务",
-            task.transaction_id ? (
-              onTransaction && !isTrial ? (
+            detail.intakeChatType === "group" ? (
+              "飞书群事务 · 本群共享"
+            ) : task.transaction_id ? (
+              onTransaction && sharedFiles ? (
                 <button
                   type="button"
                   className="ui-action ui-quiet ui-small"
@@ -813,6 +847,8 @@ export function FactoryTaskDetail({
           <FactoryInteraction
             key={q.id}
             taskId={task.id}
+            channel={channel}
+            sharedFiles={sharedFiles}
             question={q}
             artifacts={detail.artifacts.filter((file) =>
               q.previewArtifactIds?.includes(file.id),
@@ -836,7 +872,12 @@ export function FactoryTaskDetail({
       {tab === "plan" ? (
         <Plan detail={detail} onAgent={onAgent} />
       ) : tab === "quality" ? (
-        <Quality detail={detail} onChange={onChange} stale={stale} />
+        <Quality
+          detail={detail}
+          sharedFiles={sharedFiles}
+          onChange={onChange}
+          stale={stale}
+        />
       ) : tab === "delivery" ? (
         <FactoryDelivery detail={detail} />
       ) : (

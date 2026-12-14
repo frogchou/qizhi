@@ -11,6 +11,25 @@
   height: 15px;
   flex: none;
 }
+.workspace-sync {
+  color: #367361;
+  font-size: 12px;
+}
+.workspace-index-error {
+  color: #9b4a2e;
+  background: #fff7ed;
+  font-size: 13px;
+  margin: 0;
+  padding: 10px 16px;
+}
+.file-table[data-view="recent"] th:nth-child(3) {
+  width: 164px;
+}
+.file-table[data-view] time {
+  color: #526a60;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 @media (max-width: 1150px) {
   .today-page .page-header:has(.today-selection-toolbar) {
     flex-wrap: wrap;

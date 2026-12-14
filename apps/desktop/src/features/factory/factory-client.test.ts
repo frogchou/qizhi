@@ -50,6 +50,74 @@ describe("factory desktop transport", () => {
     ])
       expect(validFactoryRoute(method, path), path).toBe(false);
   });
+  it("limits transaction files to authenticated saves and allows only documented memory operations", async () => {
+    const invoke = vi.fn().mockResolvedValue(true);
+    vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+    const base = "/v1/transactions/t";
+    await factoryApi.get("/v1/transactions/people");
+    await factoryApi.get(`${base}/files/task`);
+    await factoryApi.post(`${base}/decisions`, { summary: "本月目标" });
+    await factoryApi.post(`${base}/decisions/memory/revoke`, { version: 2 });
+    expect(invoke).toHaveBeenCalledTimes(4);
+    for (const kind of ["inputs", "artifacts"] as const) {
+      const path = `${base}/files/task/${kind}/item`;
+      expect(validFactoryRoute("GET", path)).toBe(false);
+      expect(validFactoryRoute("GET", path, true)).toBe(true);
+      await factoryApi.downloadTransactionFile(
+        "t",
+        "task",
+        kind,
+        "item",
+        "方案.md",
+      );
+      expect(invoke).toHaveBeenCalledWith(
+        "factory_download_transaction_file",
+        {
+          transactionId: "t",
+          taskId: "task",
+          kind,
+          fileId: "item",
+          fileName: "方案.md",
+        },
+        undefined,
+      );
+    }
+    expect(validFactoryRoute("GET", base + "/files/task/logs/item", true)).toBe(
+      false,
+    );
+    expect(validFactoryRoute("GET", base + "/files/%2f", true)).toBe(false);
+    expect(validFactoryRoute("POST", base + "/decisions/../revoke")).toBe(
+      false,
+    );
+    expect(validFactoryRoute("POST", base + "/decisions/id/delete")).toBe(
+      false,
+    );
+    await expect(
+      factoryApi.downloadTransactionFile("t", "task", "inputs", "../m", "a"),
+    ).rejects.toThrow();
+    expect(invoke).toHaveBeenCalledTimes(6);
+  });
+  it("scopes uploads from both sources to the channel work order", async () => {
+    const invoke = vi.fn().mockResolvedValue([]);
+    vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+    await factoryApi.pickUploads("t1");
+    await factoryApi.uploadBasket("b1", "t1");
+    expect(invoke).toHaveBeenCalledWith(
+      "factory_pick_uploads",
+      { taskId: "t1" },
+      undefined,
+    );
+    expect(invoke).toHaveBeenCalledWith(
+      "factory_upload_basket_item",
+      { itemId: "b1", taskId: "t1" },
+      undefined,
+    );
+    expect(validFactoryRoute("POST", "/v1/tasks/t1/inputs/uploads")).toBe(true);
+    expect(validFactoryRoute("POST", "/v1/tasks/../inputs/uploads")).toBe(
+      false,
+    );
+    expect(validFactoryRoute("GET", "/v1/tasks/t1/inputs/uploads")).toBe(false);
+  });
   it("routes identity status, deletion, and task stop through the shared IPC and development proxy allowlist", async () => {
     const invoke = vi.fn().mockResolvedValue({});
     vi.stubGlobal("__TAURI_INTERNALS__", { invoke });

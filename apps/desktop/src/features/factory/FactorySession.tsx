@@ -7,13 +7,16 @@ export function FactorySession({
   children,
   onSettings,
 }: {
-  children: (role: FactoryRole) => ReactNode;
+  children: (role: FactoryRole, accountId?: string) => ReactNode;
   onSettings: () => void;
 }) {
-  const session = useFactoryRead<{ role: FactoryRole }>("/v1/session", 0);
+  const session = useFactoryRead<{ role: FactoryRole; id?: string }>(
+    "/v1/session",
+    0,
+  );
   const role = session.data?.role;
   if (!session.error && (role === "admin" || role === "user"))
-    return children(role);
+    return children(role, session.data?.id);
   return (
     <section className="fc fc-connection">
       <h1>智能工厂</h1>

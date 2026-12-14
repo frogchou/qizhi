@@ -287,6 +287,18 @@ fn returns_only_candidates_allowed_by_the_saved_service_policy() {
             .ends_with("report.docx")
     );
 
+    let mut preview = request(IndexerRequestKind::ListRange {
+        start_utc_ms: now - 1,
+        end_utc_ms: now + 1,
+        limit: 200,
+    });
+    preview.request_id = "workspace-preview-1".to_owned();
+    assert_eq!(
+        control.handle(sid, &preview).candidates,
+        response.candidates
+    );
+    assert_eq!(control.handle("other", &preview).status, "rejected");
+
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -338,6 +350,19 @@ fn list_today_range_does_not_silently_truncate_more_than_five_thousand_files() {
         last_usn: format!("{}", index + 2),
         deleted_at_utc_ms: None,
     }));
+    // Five newer, unsupported files fill a preview window of five candidates.
+    // The regular range query must still find the first visible document.
+    entries.extend((0..5).map(|index| IndexEntry {
+        file_reference_number: format!("hidden-{index}"),
+        parent_file_reference_number: Some("root".to_owned()),
+        name: format!("hidden-{index}.o"),
+        is_directory: false,
+        file_attributes: 0,
+        size_bytes: Some(8),
+        modified_at_utc_ms: Some(now + 1),
+        last_usn: format!("{}", index + 5_003),
+        deleted_at_utc_ms: None,
+    }));
     database
         .ntfs_index()
         .apply_page(&IndexPage {
@@ -346,7 +371,7 @@ fn list_today_range_does_not_silently_truncate_more_than_five_thousand_files() {
             events: vec![],
             checkpoint: UsnCheckpoint {
                 usn_journal_id: "1".to_owned(),
-                next_usn: "5003".to_owned(),
+                next_usn: "5008".to_owned(),
                 first_usn_seen: "1".to_owned(),
                 record_major_version: 2,
                 last_successful_sync_at_utc_ms: now,
@@ -378,6 +403,25 @@ fn list_today_range_does_not_silently_truncate_more_than_five_thousand_files() {
     );
     assert_eq!(response.status, "ready");
     assert_eq!(response.candidates.len(), 5_001);
+
+    let mut range = request(IndexerRequestKind::ListRange {
+        start_utc_ms: now - 1,
+        end_utc_ms: now + 2,
+        limit: 1,
+    });
+    let complete = control.handle(sid, &range);
+    assert_eq!(complete.candidates, response.candidates[..1]);
+    range.request_id = "workspace-preview-2".to_owned();
+    let preview = control.handle(sid, &range);
+    assert_eq!(preview.status, "ready");
+    assert!(preview.candidates.is_empty());
+    range.kind = IndexerRequestKind::ListRange {
+        start_utc_ms: now - 1,
+        end_utc_ms: now + 2,
+        limit: 2,
+    };
+    let preview = control.handle(sid, &range);
+    assert_eq!(preview.candidates, response.candidates[..2]);
 
     let _ = std::fs::remove_dir_all(root);
 }

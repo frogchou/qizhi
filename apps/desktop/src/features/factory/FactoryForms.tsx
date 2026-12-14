@@ -9,7 +9,7 @@ import {
 } from "./FactoryAttachments";
 import { Modal, useAction } from "./FactoryControls";
 import type { OpenTask } from "./factory-model";
-import type { TransactionLink } from "./FactoryTransactions";
+import { audience, versionOf, type TransactionLink } from "./transaction-data";
 import { transactionRoot } from "./factory-routes";
 
 export function RequirementForm({
@@ -19,11 +19,13 @@ export function RequirementForm({
   onClose,
   onCreated,
   refresh,
+  refreshTransaction,
   stale,
 }: {
   seed?: TaskScope;
   personal?: boolean;
-  transaction?: TransactionLink;
+  transaction?: TransactionLink & { status?: string };
+  refreshTransaction?: () => void;
   onClose: () => void;
   onCreated: OpenTask;
   refresh: () => void;
@@ -31,6 +33,9 @@ export function RequirementForm({
 }) {
   const attachments = useFactoryAttachments();
   const auth = useTaskAuthorization(seed, personal);
+  const [reviewedVersion, setReviewedVersion] = useState(transaction?.version);
+  const changed = reviewedVersion !== transaction?.version;
+  const completed = transaction?.status === "completed";
   const lastSubmission = useRef<{ body: string; key: string } | null>(null);
   const [goal, setGoal] = useState(""),
     [manual, setManual] = useState(true),
@@ -50,6 +55,8 @@ export function RequirementForm({
             !goal.trim() ||
             !auth.ready ||
             stale ||
+            changed ||
+            completed ||
             attachments.busy ||
             attachments.failures.length
           )
@@ -61,6 +68,7 @@ export function RequirementForm({
               acceptanceMode: manual ? "human_review" : "platform_auto",
               sourceSystem: "qizhi_desktop",
               ...auth.body,
+              ...(transaction ? versionOf(transaction) : {}),
               ...(inputIds.length ? { inputIds } : {}),
             };
             if (transaction) {
@@ -71,18 +79,23 @@ export function RequirementForm({
                   key: crypto.randomUUID(),
                 };
             }
-            const result = await factoryApi.post<{
-              taskId: string;
-              state: string;
-            }>(
-              transaction
-                ? `${transactionRoot}/${encodeURIComponent(transaction.id)}/tasks`
-                : "/v1/tasks",
-              body,
-              transaction && lastSubmission.current
-                ? { idempotencyKey: lastSubmission.current.key }
-                : undefined,
-            );
+            const result = await factoryApi
+              .post<{
+                taskId: string;
+                state: string;
+              }>(
+                transaction
+                  ? `${transactionRoot}/${encodeURIComponent(transaction.id)}/tasks`
+                  : "/v1/tasks",
+                body,
+                transaction && lastSubmission.current
+                  ? { idempotencyKey: lastSubmission.current.key }
+                  : undefined,
+              )
+              .catch((error) => {
+                if (transaction) refreshTransaction?.();
+                throw error;
+              });
             if (!result.taskId)
               throw new Error(
                 "中台已响应，但没有返回工单号，请刷新接待大厅核对提交记录",
@@ -92,7 +105,34 @@ export function RequirementForm({
           });
         }}
       >
-        {transaction && <p>所属事务 · {transaction.name}</p>}
+        {transaction && (
+          <div className="tx-hint">
+            <strong>所属事务 · {transaction.name}</strong>
+            <p>参与范围 · {audience(transaction)}</p>
+            <p>
+              需求全文、上传的附件和工单产出会自动共享给现在和以后加入的参与人。请勿填写或上传不宜公开给他们的信息。
+            </p>
+            {auth.external && (
+              <p>授权的对外写入目的地或接收方也会出现在需求中。</p>
+            )}
+            {completed ? (
+              <p role="alert">事务已结束，恢复后可继续提交。</p>
+            ) : (
+              changed && (
+                <div role="alert">
+                  事务参与范围或负责人已更改，请重新核对上方信息。
+                  <button
+                    type="button"
+                    className="ui-action ui-small"
+                    onClick={() => setReviewedVersion(transaction.version)}
+                  >
+                    已核对当前范围
+                  </button>
+                </div>
+              )
+            )}
+          </div>
+        )}
         <label>
           需求内容
           <textarea
@@ -138,6 +178,8 @@ export function RequirementForm({
               action.busy ||
               attachments.busy ||
               !!attachments.failures.length ||
+              changed ||
+              completed ||
               stale
             }
           >

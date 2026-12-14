@@ -46,6 +46,16 @@ impl IndexerControlPlane {
         start_utc_ms: i64,
         end_utc_ms: i64,
     ) -> Result<Vec<IndexedFileCandidate>, String> {
+        self.visible_candidates(caller_sid, start_utc_ms, end_utc_ms, None)
+    }
+
+    fn visible_candidates(
+        &self,
+        caller_sid: &str,
+        start_utc_ms: i64,
+        end_utc_ms: i64,
+        preview_window: Option<i64>,
+    ) -> Result<Vec<IndexedFileCandidate>, String> {
         let policy = self
             .repository
             .caller_policy(caller_sid)
@@ -61,7 +71,7 @@ impl IndexerControlPlane {
         let visibility = crate::scan::policy::ScanPolicy::for_roots(exclusions, roots);
         let type_filter = crate::scan::file_filter::FileTypeFilter::new(policy.file_categories);
         self.repository
-            .list_file_candidates_between(start_utc_ms, end_utc_ms)
+            .file_candidates(start_utc_ms, end_utc_ms, preview_window)
             .map_err(|_| "无法查询本地 NTFS 索引".to_owned())
             .map(|candidates| {
                 candidates
@@ -141,8 +151,19 @@ impl IndexerControlPlane {
                 end_utc_ms,
                 ..
             } => {
+                // Only the provisional workspace preview may be incomplete.
+                // Oversample before path resolution and apply the same policy
+                // as the authoritative ListToday that follows the sync.
+                let window = match &request.kind {
+                    IndexerRequestKind::ListRange { limit, .. }
+                        if request.request_id.starts_with("workspace-preview-") =>
+                    {
+                        Some((*limit).min(5_000) as i64 * 5)
+                    }
+                    _ => None,
+                };
                 let mut candidates =
-                    match self.list_visible_candidates(caller_sid, *start_utc_ms, *end_utc_ms) {
+                    match self.visible_candidates(caller_sid, *start_utc_ms, *end_utc_ms, window) {
                         Ok(candidates) => candidates,
                         Err(message) => return rejected(request, &message),
                     };

@@ -77,8 +77,25 @@ pub(super) fn validate(method: &str, path: &str) -> Result<(), String> {
         | ("POST", ["", "v1", "knowledge", "knowledge_datasets_list"], None) => true,
         ("GET" | "POST", ["", "v1", "factory", "knowledge-systems"], None) => true,
         ("GET" | "POST", ["", "v1", "transactions"], None) => true,
+        ("GET", ["", "v1", "transactions", "people"], None) => true,
         ("GET" | "PATCH", ["", "v1", "transactions", id], None)
-        | ("POST", ["", "v1", "transactions", id, "tasks" | "materials"], None) => valid_id(id),
+        | (
+            "POST",
+            [
+                "",
+                "v1",
+                "transactions",
+                id,
+                "tasks" | "materials" | "decisions",
+            ],
+            None,
+        ) => valid_id(id),
+        ("GET", ["", "v1", "transactions", id, "files", task], None) => {
+            valid_id(id) && valid_id(task)
+        }
+        ("POST", ["", "v1", "transactions", id, "decisions", memory, "revoke"], None) => {
+            valid_id(id) && valid_id(memory)
+        }
         (
             "GET",
             [
@@ -269,6 +286,22 @@ pub(super) fn artifact(task: &str, artifact: &str) -> Result<String, String> {
     Ok(format!("/v1/tasks/{task}/artifacts/{artifact}"))
 }
 
+pub(super) fn transaction_file(
+    id: &str,
+    task: &str,
+    kind: &str,
+    file: &str,
+) -> Result<String, String> {
+    if !valid_id(id)
+        || !valid_id(task)
+        || !matches!(kind, "inputs" | "artifacts")
+        || !valid_id(file)
+    {
+        return Err(INVALID.to_owned());
+    }
+    Ok(format!("/v1/transactions/{id}/files/{task}/{kind}/{file}"))
+}
+
 pub(super) fn transaction_result(id: &str, memory_id: &str, index: u32) -> Result<String, String> {
     if !valid_id(id) || !valid_id(memory_id) {
         return Err(INVALID.to_owned());
@@ -288,6 +321,20 @@ mod tests {
         assert!(validate("PATCH", "/v1/transactions/t").is_ok());
         assert!(validate("POST", "/v1/transactions/t/tasks").is_ok());
         assert!(validate("POST", "/v1/transactions/t/materials").is_ok());
+        assert!(validate("GET", "/v1/transactions/people").is_ok());
+        assert!(validate("POST", "/v1/transactions/t/decisions").is_ok());
+        assert!(validate("POST", "/v1/transactions/t/decisions/m/revoke").is_ok());
+        assert!(validate("POST", "/v1/transactions/t/decisions/../revoke").is_err());
+        assert!(validate("GET", "/v1/transactions/t/files/abc").is_ok());
+        assert!(validate("GET", "/v1/transactions/t/files/abc/inputs/f").is_err());
+        assert_eq!(
+            transaction_file("t", "abc", "inputs", "f").unwrap(),
+            "/v1/transactions/t/files/abc/inputs/f"
+        );
+        assert!(transaction_file("t", "abc", "artifacts", "f").is_ok());
+        assert!(transaction_file("t", "abc", "unknown", "f").is_err());
+        assert!(transaction_file("t", "../", "inputs", "f").is_err());
+        assert!(transaction_file("t", "abc", "artifacts", "%2F").is_err());
         assert!(validate("GET", "/v1/transactions/t/materials").is_err());
         assert!(
             validate(
