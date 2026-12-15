@@ -11,7 +11,7 @@ Qizhi is a local-first workspace for Windows and macOS. Find the documents you c
 | [Build an agent](#agent-assembly) | A separate assembly server and its desktop key |
 | [Run the latest source](#build-from-source) | Node.js, pnpm, Rust and platform build tools |
 
-The [latest release](https://github.com/frogchou/qizhi/releases/latest) may trail `main`. [Version 0.1.40](docs/releases/v0.1.40.md) supports personal work orders, authorized knowledge bases and Markdown previews. Version 0.1.42 on `main` adds shared projects, work order files and recent file browsing improvements. Check the [source version](apps/desktop/src-tauri/tauri.conf.json) and the release notes when choosing between a package and a source build.
+[Version 0.1.42](docs/releases/v0.1.42.md) adds shared projects, work order files and recent file browsing improvements. See [Releases](https://github.com/frogchou/qizhi/releases) for installers and release notes. Check the [Tauri configuration](apps/desktop/src-tauri/tauri.conf.json) for the version in your source checkout.
 
 ## Install and try it
 
