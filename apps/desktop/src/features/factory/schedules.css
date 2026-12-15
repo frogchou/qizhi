@@ -1,0 +1,144 @@
+.fc-live .live-inspector[data-schedules="true"] {
+  width: min(525px, 90%);
+}
+.fc-live .schedule-list {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.schedule-bar,
+.schedule-presets,
+.schedule-actions,
+.schedule-channels {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.schedule-bar strong {
+  margin-right: auto;
+  font-size: 14px;
+  color: var(--ink);
+  font-weight: 650;
+}
+.schedule-list .schedule-bar > span:not(.fc-badge) {
+  font-size: 12px;
+  color: #436561;
+}
+.schedule-list .schedule-note,
+.live-modal form .schedule-note {
+  margin: 10px 0;
+  background: #edf6f3;
+  color: #325d56;
+  border-radius: 7px;
+  padding: 9px 11px;
+  line-height: 1.65;
+  font-size: 12px;
+}
+.fc-live .schedule-search {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  color: var(--ink);
+  background: white;
+}
+.schedule-row {
+  border-bottom: 1px solid var(--line);
+  padding: 14px 0;
+  line-height: 1.55;
+}
+.schedule-row:last-child {
+  border-bottom: 0;
+}
+.schedule-list .schedule-row p {
+  margin: 2px 0;
+  font-size: 12px;
+  color: #4a6866;
+}
+.schedule-list .schedule-row .schedule-goal {
+  margin: 7px 0;
+  color: var(--ink);
+  font-size: 14px;
+  white-space: pre-wrap;
+  max-height: 8em;
+  overflow: auto;
+}
+.schedule-list .schedule-warning,
+.live-modal .schedule-warning,
+.schedule-list .schedule-row .schedule-warning {
+  color: #a7402d;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.schedule-actions {
+  margin-top: 9px;
+  gap: 7px;
+  color: #355853;
+  font-size: 12px;
+}
+.schedule-actions button:first-of-type {
+  margin-left: auto;
+}
+.schedule-row .schedule-actions button:first-child {
+  margin-left: 0;
+  margin-right: auto;
+}
+.live-modal:has(.schedule-editor) {
+  width: min(546px, 92vw);
+  max-height: calc(100vh - 32px);
+}
+.live-modal form.schedule-editor .schedule-note {
+  margin: 0;
+}
+.live-modal .schedule-editor textarea {
+  min-height: 88px;
+  resize: vertical;
+}
+.schedule-cron {
+  margin-top: -5px;
+}
+.schedule-presets {
+  gap: 6px;
+}
+.schedule-presets button[aria-pressed="true"] {
+  background: #e2f3ee;
+  border-color: #84b8ab;
+  color: #15574f;
+}
+.schedule-cron small,
+.schedule-channels small {
+  display: block;
+  color: #526863;
+  font-size: 12px;
+  margin-top: 6px;
+}
+.schedule-channels {
+  min-width: 0;
+  border: none;
+  margin: 0;
+  padding: 0;
+  column-gap: 18px;
+  font-size: 13px;
+}
+.schedule-channels legend {
+  margin-bottom: 7px;
+  font-weight: 600;
+  padding: 0;
+}
+.schedule-channels label {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  cursor: pointer;
+}
+.schedule-channels label:has(:disabled) {
+  cursor: default;
+  color: #687d79;
+}
+.schedule-channels input[type="checkbox"] {
+  margin: 0;
+  width: 15px;
+  height: 15px;
+  accent-color: #116b6a;
+}

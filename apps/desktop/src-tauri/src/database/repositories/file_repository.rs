@@ -85,6 +85,65 @@ mod workspace_tests {
     }
 
     #[test]
+    fn todays_service_hit_keeps_a_retired_older_observation_for_the_same_identity() {
+        let files = Database::open(Path::new(":memory:")).unwrap().files();
+        let today = LocalDayRange::new(20, 30);
+        let past = LocalDayRange::new(10, 20);
+        files.upsert(&indexed("跨天", "1", 14)).unwrap();
+        files.replace_indexed_for_local_day(past, &[]).unwrap();
+        files
+            .replace_indexed_for_local_day(today, &[indexed("跨天", "1", 25)])
+            .unwrap();
+        assert_eq!(
+            files.list_for_local_day(past).unwrap()[0].modified_at_utc_ms,
+            14
+        );
+        assert_eq!(
+            files.list_for_local_day(today).unwrap()[0].modified_at_utc_ms,
+            25
+        );
+    }
+
+    #[test]
+    fn refreshing_past_and_today_keeps_both_times_and_one_stable_file_id() {
+        let files = Database::open(Path::new(":memory:")).unwrap().files();
+        let today = LocalDayRange::new(20, 30);
+        let past = LocalDayRange::new(10, 20);
+        let same = |time| indexed("跨天", "1", time);
+        files
+            .replace_indexed_for_local_day(past, &[same(15)])
+            .unwrap();
+        let id = files.list_for_local_day(past).unwrap()[0].id;
+        files
+            .replace_indexed_for_local_day(today, &[same(21)])
+            .unwrap();
+        assert_eq!(files.list_for_local_day(past).unwrap().len(), 1);
+        files
+            .replace_indexed_for_local_day(past, &[same(16)])
+            .unwrap();
+        files
+            .replace_indexed_for_local_day(today, &[same(25)])
+            .unwrap();
+        for (range, time) in [(today, 25), (past, 16)] {
+            assert!(files.has_cached_index(range).unwrap());
+            let rows = files.list_workspace_for_local_day(range).unwrap().0;
+            assert_eq!(rows.len(), 1);
+            assert_eq!((rows[0].id, rows[0].modified_at_utc_ms), (id, time));
+            assert_eq!(files.list_for_local_day(range).unwrap(), rows);
+        }
+        assert_eq!(
+            files
+                .list_for_local_day(LocalDayRange::new(10, 30))
+                .unwrap()
+                .len(),
+            1
+        );
+        files.replace_indexed_for_local_day(past, &[]).unwrap();
+        assert!(files.list_for_local_day(past).unwrap().is_empty());
+        assert_eq!(files.get_by_id(id).unwrap().unwrap().modified_at_utc_ms, 25);
+    }
+
+    #[test]
     fn refresh_keeps_selected_files_stable_and_retires_missing_identities() {
         let db = Database::open(Path::new(":memory:")).unwrap();
         let files = db.files();
@@ -328,7 +387,9 @@ impl FileRepository {
     ) -> rusqlite::Result<bool> {
         connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM file_records WHERE present_in_index=1
-             AND modified_at_utc_ms>=?1 AND modified_at_utc_ms<?2 AND source='本机 NTFS 索引')",
+             AND ((modified_at_utc_ms>=?1 AND modified_at_utc_ms<?2)
+               OR (previous_activity_utc_ms>=?1 AND previous_activity_utc_ms<?2))
+             AND source='本机 NTFS 索引')",
             (day.start_utc_ms, day.next_start_utc_ms),
             |row| row.get(0),
         )
@@ -376,6 +437,65 @@ impl FileRepository {
         })
     }
 
+    // A cold upgrade may have thousands of retired observations. Publish
+    // only a small, already verified batch without touching other windows,
+    // a newer sync, or an identity that has changed in the meantime.
+    #[cfg(windows)]
+    pub(crate) fn publish_verified_preview(
+        &self,
+        day: LocalDayRange,
+        records: &[FileRecordInput],
+    ) -> Result<usize, AppError> {
+        self.database.with_transaction(|transaction| {
+            if Self::has_index_on(transaction, day)? {
+                return Ok(0);
+            }
+            let mut activate = transaction.prepare_cached(
+                "UPDATE file_records SET present_in_index=1, size_bytes=?1
+                 WHERE canonical_path=?2 AND file_identity=?3 AND modified_at_utc_ms=?4
+                   AND source='本机 NTFS 索引' AND present_in_index=0",
+            )?;
+            let mut added = 0;
+            for record in records {
+                if (day.start_utc_ms..day.next_start_utc_ms).contains(&record.modified_at_utc_ms) {
+                    added += activate.execute((
+                        record.size_bytes,
+                        &record.canonical_path,
+                        &record.file_identity,
+                        record.modified_at_utc_ms,
+                    ))?;
+                }
+            }
+            Ok(added)
+        })
+    }
+
+    // This is not a visible file list. Older versions retired genuine NTFS
+    // observations after journal rotation. Callers must verify the current
+    // path, policy and file reference before publishing any of these rows.
+    #[cfg(windows)]
+    pub(crate) fn ntfs_observations(
+        &self,
+        day: LocalDayRange,
+        limit: Option<i64>,
+    ) -> Result<Vec<FileRecordInput>, AppError> {
+        self.database.with_connection(|connection| {
+            let window=if limit.is_some() {"ORDER BY 4 DESC LIMIT ?3"} else {""};
+            let mut statement = connection.prepare_cached(&format!(
+                "SELECT canonical_path, file_identity, source,
+                     CASE WHEN modified_at_utc_ms>=?2 THEN previous_activity_utc_ms ELSE modified_at_utc_ms END
+                 FROM file_records WHERE source='本机 NTFS 索引'
+                 AND ((modified_at_utc_ms>=?1 AND modified_at_utc_ms<?2)
+                   OR (previous_activity_utc_ms>=?1 AND previous_activity_utc_ms<?2)) {window}",
+            ))?;
+            let parameters=rusqlite::params_from_iter([day.start_utc_ms,day.next_start_utc_ms].into_iter().chain(limit));
+            statement.query_map(parameters,|row| Ok(FileRecordInput{
+                canonical_path:row.get(0)?,file_identity:row.get(1)?,source:row.get(2)?,
+                modified_at_utc_ms:row.get(3)?,size_bytes:0,
+            }))?.collect()
+        })
+    }
+
     pub fn replace_indexed_for_local_day(
         &self,
         day: LocalDayRange,
@@ -390,12 +510,26 @@ impl FileRepository {
                  AND source IN ('本机文件','本机 NTFS 索引')",
                 (day.start_utc_ms, day.next_start_utc_ms),
             )?;
+            // One physical file may occur in both Today and Past. Keep its
+            // latest observation for file actions, plus the most recent time
+            // in the other window. Each refresh replaces only its own range.
+            transaction.execute(
+                "UPDATE file_records SET previous_activity_utc_ms=NULL
+                 WHERE previous_activity_utc_ms>=?1 AND previous_activity_utc_ms<?2",
+                (day.start_utc_ms, day.next_start_utc_ms),
+            )?;
             let mut upsert = transaction.prepare_cached(
                 "INSERT INTO file_records(canonical_path,file_identity,modified_at_utc_ms,size_bytes,source)
                  VALUES (?1,?2,?3,?4,?5)
                  ON CONFLICT(canonical_path,file_identity) DO UPDATE SET
-                 modified_at_utc_ms=excluded.modified_at_utc_ms, size_bytes=excluded.size_bytes,
-                 source=excluded.source, present_in_index=1",
+                 previous_activity_utc_ms=CASE
+                   WHEN source!='本机 NTFS 索引' THEN NULL
+                   WHEN present_in_index=1 AND modified_at_utc_ms>=?7 THEN excluded.modified_at_utc_ms
+                   WHEN modified_at_utc_ms<?6 THEN modified_at_utc_ms
+                   ELSE previous_activity_utc_ms END,
+                 modified_at_utc_ms=CASE WHEN present_in_index=1 AND modified_at_utc_ms>=?7
+                    THEN modified_at_utc_ms ELSE excluded.modified_at_utc_ms END,
+                 size_bytes=excluded.size_bytes, source=excluded.source, present_in_index=1",
             )?;
             for record in records {
                 upsert.execute((
@@ -404,6 +538,8 @@ impl FileRepository {
                     record.modified_at_utc_ms,
                     record.size_bytes,
                     &record.source,
+                    day.start_utc_ms,
+                    day.next_start_utc_ms,
                 ))?;
             }
             Ok(())
@@ -474,7 +610,12 @@ impl FileRepository {
 
     pub fn list_for_local_day(&self, day: LocalDayRange) -> Result<Vec<FileRecord>, AppError> {
         self.database.with_connection(|connection| {
-            let mut statement = connection.prepare("SELECT id,canonical_path,file_identity,modified_at_utc_ms,size_bytes,source FROM file_records WHERE present_in_index=1 AND modified_at_utc_ms >= ?1 AND modified_at_utc_ms < ?2 ORDER BY modified_at_utc_ms ASC")?;
+            let mut statement = connection.prepare("SELECT id,canonical_path,file_identity,
+                CASE WHEN modified_at_utc_ms>=?2 THEN previous_activity_utc_ms ELSE modified_at_utc_ms END AS observed,
+                size_bytes,source FROM file_records WHERE present_in_index=1
+                AND ((modified_at_utc_ms>=?1 AND modified_at_utc_ms<?2)
+                    OR (previous_activity_utc_ms>=?1 AND previous_activity_utc_ms<?2))
+                ORDER BY observed ASC")?;
             statement.query_map((day.start_utc_ms, day.next_start_utc_ms), |row| Ok(FileRecord { id: row.get(0)?, canonical_path: row.get(1)?, file_identity: row.get(2)?, modified_at_utc_ms: row.get(3)?, size_bytes: row.get(4)?, source: row.get(5)? }))?.collect()
         })
     }
@@ -487,14 +628,16 @@ impl FileRepository {
     ) -> Result<WorkspaceRecords, AppError> {
         self.database.with_connection(|connection| {
             let mut statement = connection.prepare_cached(
-                "SELECT f.id, f.canonical_path, f.file_identity, f.modified_at_utc_ms,
+                "SELECT f.id, f.canonical_path, f.file_identity,
+                        CASE WHEN f.modified_at_utc_ms>=?2 THEN f.previous_activity_utc_ms ELSE f.modified_at_utc_ms END,
                         f.size_bytes, f.source, a.status
                  FROM file_records f
                  LEFT JOIN file_value_assessments a
                    ON a.canonical_path=f.canonical_path AND a.file_identity=f.file_identity
                    AND a.modified_at_utc_ms=f.modified_at_utc_ms
-                 WHERE f.present_in_index=1 AND f.modified_at_utc_ms >= ?1
-                   AND f.modified_at_utc_ms < ?2",
+                 WHERE f.present_in_index=1
+                   AND ((f.modified_at_utc_ms>=?1 AND f.modified_at_utc_ms<?2)
+                     OR (f.previous_activity_utc_ms>=?1 AND f.previous_activity_utc_ms<?2))",
             )?;
             let mut files = Vec::new();
             let mut statuses = HashMap::new();

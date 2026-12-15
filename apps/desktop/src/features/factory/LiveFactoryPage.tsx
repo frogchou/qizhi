@@ -16,6 +16,7 @@ import {
   Runtimes,
   TaskList,
 } from "./FactoryAreas";
+import { FactorySchedules, ScheduleRuns } from "./FactorySchedules";
 import { FactoryTaskDetail } from "./FactoryTaskDetail";
 import { RequirementForm } from "./FactoryForms";
 import {
@@ -47,6 +48,8 @@ type Location =
   | { kind: "building"; area: Area; filter?: string }
   | { kind: "queue" }
   | { kind: "transactions" }
+  | { kind: "schedules" }
+  | { kind: "schedule-runs"; id: string; cursors: string[] }
   | { kind: "transaction"; link: TransactionLink }
   | { kind: "task"; link: TaskLink }
   | { kind: "agent"; id: string; version: string };
@@ -57,6 +60,8 @@ function locationKey(view: Location) {
     return view.kind + "-" + view.area + "-" + (view.filter ?? "");
   if (view.kind === "task" || view.kind === "transaction")
     return view.kind + "-" + view.link.id;
+  if (view.kind === "schedule-runs")
+    return view.kind + "-" + view.id + "-" + view.cursors.length;
   if (view.kind === "agent")
     return view.kind + "-" + view.id + "-" + view.version;
   return view.kind;
@@ -222,6 +227,25 @@ function LiveFactoryContent({
     if (!view) return null;
     if (personal && readBlocked) return null;
     if (view.kind === "queue") return <TaskList {...areaProps} />;
+    if (view.kind === "schedules")
+      return (
+        <FactorySchedules
+          admin={!personal}
+          stale={readBlocked}
+          onRuns={(id) => push({ kind: "schedule-runs", id, cursors: [] })}
+        />
+      );
+    if (view.kind === "schedule-runs")
+      return (
+        <ScheduleRuns
+          id={view.id}
+          cursors={view.cursors}
+          onTask={onTask}
+          onPage={(cursors) =>
+            setHistory((h) => [...h.slice(0, -1), { ...view, cursors }])
+          }
+        />
+      );
     if (view.kind === "transactions")
       return (
         <TransactionList
@@ -324,20 +348,26 @@ function LiveFactoryContent({
         return <Deliveries {...areaProps} />;
     }
   }
+  const inSchedules =
+    view?.kind === "schedules" || view?.kind === "schedule-runs";
   const title =
-    view?.kind === "building"
-      ? nameForArea(view.area)
-      : view?.kind === "task"
-        ? tracked.data?.task.goal || view.link.title
-        : view?.kind === "transactions"
-          ? "事务"
-          : view?.kind === "transaction"
-            ? "事务详情"
-            : view?.kind === "agent"
-              ? "智能体包版本详情"
-              : personal
-                ? "我的工单"
-                : "工单队列";
+    view?.kind === "schedules"
+      ? "定时任务"
+      : view?.kind === "schedule-runs"
+        ? "执行记录"
+        : view?.kind === "building"
+          ? nameForArea(view.area)
+          : view?.kind === "task"
+            ? tracked.data?.task.goal || view.link.title
+            : view?.kind === "transactions"
+              ? "事务"
+              : view?.kind === "transaction"
+                ? "事务详情"
+                : view?.kind === "agent"
+                  ? "智能体包版本详情"
+                  : personal
+                    ? "我的工单"
+                    : "工单队列";
   return (
     <section className="fc fc-live" aria-label="智能工厂">
       <header className="fc-head">
@@ -347,6 +377,7 @@ function LiveFactoryContent({
             aria-pressed={
               (!personal || !view) &&
               !task &&
+              !inSchedules &&
               view?.kind !== "transaction" &&
               view?.kind !== "transactions"
             }
@@ -361,6 +392,12 @@ function LiveFactoryContent({
             onClick={() => setHistory([{ kind: "transactions" }])}
           >
             事务
+          </button>
+          <button
+            aria-pressed={inSchedules}
+            onClick={() => setHistory([{ kind: "schedules" }])}
+          >
+            定时任务
           </button>
           <button
             aria-pressed={!!task}
@@ -457,6 +494,7 @@ function LiveFactoryContent({
             id="factory-live-inspector"
             aria-label="工厂详情面板"
             className="fc-inspector live-inspector"
+            data-schedules={inSchedules}
             data-transactions={
               view?.kind === "transaction" || view?.kind === "transactions"
             }

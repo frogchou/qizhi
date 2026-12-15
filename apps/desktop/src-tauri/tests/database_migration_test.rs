@@ -30,10 +30,47 @@ fn migrates_a_fresh_database_and_upserts_one_file_identity() {
     repository.upsert(&record).expect("first upsert succeeds");
     repository.upsert(&record).expect("second upsert succeeds");
 
-    assert_eq!(database.schema_version().expect("schema version reads"), 19);
+    assert_eq!(database.schema_version().expect("schema version reads"), 20);
     assert_eq!(repository.count().expect("record count reads"), 1);
 
     let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn version_19_upgrade_preserves_active_and_retired_file_ids_and_can_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("desktop-v19.db");
+    drop(Database::open(&path).unwrap());
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch("DROP INDEX idx_file_records_modified;
+        DROP INDEX idx_file_records_previous;
+        DROP INDEX idx_ntfs_live_modified;
+        DROP INDEX idx_ntfs_activity_day;
+        ALTER TABLE file_records DROP COLUMN previous_activity_utc_ms;
+        DELETE FROM schema_migrations WHERE version=20;
+        INSERT INTO file_records(id,canonical_path,file_identity,modified_at_utc_ms,size_bytes,source,present_in_index)
+        VALUES(41,'report.md','1',11,100,'本机 NTFS 索引',1),(42,'old.md','2',12,50,'本机 NTFS 索引',0);").unwrap();
+    drop(conn);
+    for _ in 0..2 {
+        let db = Database::open(&path).unwrap();
+        assert_eq!(db.schema_version().unwrap(), 20);
+        assert_eq!(
+            db.files()
+                .get_by_id(41)
+                .unwrap()
+                .unwrap()
+                .modified_at_utc_ms,
+            11
+        );
+        assert!(db.files().get_by_id(42).unwrap().is_none());
+        assert_eq!(
+            db.files()
+                .list_for_local_day(LocalDayRange::new(10, 20))
+                .unwrap()
+                .len(),
+            1
+        );
+    }
 }
 
 #[test]
@@ -75,7 +112,7 @@ fn migrates_existing_database_to_the_ntfs_index_schema() {
     let path = temporary_database_path("ntfs-index");
     let database = Database::open(&path).expect("database opens");
 
-    assert_eq!(database.schema_version().expect("schema version"), 19);
+    assert_eq!(database.schema_version().expect("schema version"), 20);
 
     drop(database);
     let _ = std::fs::remove_file(path);
@@ -97,7 +134,7 @@ fn upgrading_from_17_keeps_the_factory_connection_and_starts_assembly_unconfigur
     drop(conn);
 
     let upgraded = Database::open(&path).unwrap();
-    assert_eq!(upgraded.schema_version().unwrap(), 19);
+    assert_eq!(upgraded.schema_version().unwrap(), 20);
     let conn = rusqlite::Connection::open(&path).unwrap();
     let (endpoint, reference, assembly_rows): (String, String, i64) = conn
         .query_row(
@@ -174,7 +211,7 @@ fn basket_upgrade_preserves_existing_codex_handoffs_and_foreign_keys() {
         .unwrap();
     assert_eq!(references, 0);
     drop(reopened);
-    assert_eq!(Database::open(&path).unwrap().schema_version().unwrap(), 19);
+    assert_eq!(Database::open(&path).unwrap().schema_version().unwrap(), 20);
 }
 
 #[test]

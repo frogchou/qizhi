@@ -144,7 +144,10 @@ function Plan({ detail, onAgent }: { detail: TaskDetail; onAgent: OpenAgent }) {
         return (
           <article key={node.id} className="live-card">
             <strong>{node.display_title || node.node_key}</strong>
-            <Badge value={node.state} />
+            <Badge
+              value={node.state}
+              label={taskStateName(node.state, 0, task.execution_mode)}
+            />
             <Facts
               rows={[
                 ["节点", node.node_key],
@@ -169,7 +172,8 @@ function Plan({ detail, onAgent }: { detail: TaskDetail; onAgent: OpenAgent }) {
                 <summary>执行尝试（{attempts.length}）</summary>
                 {attempts.map((a) => (
                   <p key={a.id}>
-                    第 {a.attempt_number} 次 · {stateName(a.state)}
+                    第 {a.attempt_number} 次 ·{" "}
+                    {taskStateName(a.state, 0, task.execution_mode)}
                     <small>
                       实例 {a.instance_id} · 最近心跳{" "}
                       {when(a.last_heartbeat_at)}
@@ -244,8 +248,9 @@ function Quality({
   const [editor, setEditor] = useState<RevisionDecision | null>(null);
   const notify = useFeedback("success");
   const id = detail.task.id;
+  const autonomous = detail.task.execution_mode === "fully_autonomous";
   const canReview =
-    detail.task.state === "awaiting_review" && !latest?.decision;
+    !autonomous && detail.task.state === "awaiting_review" && !latest?.decision;
   const supplement =
     latest &&
     Boolean(
@@ -287,12 +292,19 @@ function Quality({
     <>
       <h3>
         验收记录
-        <ContextHelp id="human-review" />
+        {!autonomous && <ContextHelp id="human-review" />}
       </h3>
       <Facts
         rows={[
           ["验收方式", stateName(detail.task.acceptance_mode)],
-          ["工单状态", stateName(detail.task.state)],
+          [
+            "工单状态",
+            taskStateName(
+              detail.task.state,
+              detail.task.revision_number,
+              detail.task.execution_mode,
+            ),
+          ],
         ]}
       />
       {canReview && (
@@ -394,7 +406,19 @@ function Quality({
           <Facts
             rows={[
               ["轮次时间", when(r.created_at)],
-              ["人工决定", r.decision ? stateName(r.decision) : "无人工决定"],
+              autonomous
+                ? [
+                    "中台决定",
+                    r.decision === "accept"
+                      ? "自动通过"
+                      : r.decision
+                        ? stateName(r.decision)
+                        : null,
+                  ]
+                : [
+                    "人工决定",
+                    r.decision ? stateName(r.decision) : "无人工决定",
+                  ],
               ["决定时间", r.decided_at ? when(r.decided_at) : null],
             ]}
           />
@@ -415,7 +439,10 @@ function Quality({
             </div>
           ))}
           {r.assessment?.reportedGaps?.length ? (
-            <p>待补充 · {r.assessment.reportedGaps.join("、")}</p>
+            <p>
+              {autonomous ? "核验缺项" : "待补充"} ·{" "}
+              {r.assessment.reportedGaps.join("、")}
+            </p>
           ) : null}
           {r.assessment?.evidence?.length ? (
             <details>
@@ -439,7 +466,10 @@ function Quality({
         .map((n) => (
           <article key={n.id} className="live-card">
             <strong>{n.display_title || n.node_key}</strong>
-            <Badge value={n.state} />
+            <Badge
+              value={n.state}
+              label={taskStateName(n.state, 0, detail.task.execution_mode)}
+            />
             <p>
               {typeof n.output?.output?.passed === "boolean"
                 ? n.output.output.passed
@@ -471,7 +501,10 @@ function Timeline({ detail }: { detail: TaskDetail }) {
       {detail.attempts.map((a) => (
         <article className="live-card" key={a.id}>
           <strong>{a.instance_id}</strong>
-          <Badge value={a.state} />
+          <Badge
+            value={a.state}
+            label={taskStateName(a.state, 0, detail.task.execution_mode)}
+          />
           <Facts
             rows={[
               [
@@ -497,7 +530,14 @@ function Timeline({ detail }: { detail: TaskDetail }) {
             return (
               <article key={call.id} className="live-card">
                 <strong>{call.capability}</strong>
-                <Badge value={call.state} />
+                <Badge
+                  value={call.state}
+                  label={taskStateName(
+                    call.state,
+                    0,
+                    detail.task.execution_mode,
+                  )}
+                />
                 <Facts
                   rows={[
                     ["调用节点", call.parentKey],
@@ -533,7 +573,10 @@ function Timeline({ detail }: { detail: TaskDetail }) {
           <small>
             {when(e.occurredAt)} · {stateName(e.source)} · {e.kind}
           </small>
-          <Badge value={e.state} />
+          <Badge
+            value={e.state}
+            label={taskStateName(e.state, 0, detail.task.execution_mode)}
+          />
           {e.detail?.text && <pre>{e.detail.text}</pre>}
         </article>
       ))}
@@ -771,6 +814,7 @@ export function FactoryTaskDetail({
     detail.isAssemblyTrial ??
     detail.nodes.some((node) => node.agent_id === "mg-assembly-trial");
   const channel = isChannelOrder(detail);
+  const autonomous = task.execution_mode === "fully_autonomous";
   const sharedFiles = Boolean(task.transaction_id && !channel && !isTrial);
   const kind =
     detail.workOrderKind ??
@@ -784,13 +828,19 @@ export function FactoryTaskDetail({
       <span className="live-task-status">
         <Badge
           value={task.state}
-          label={taskStateName(task.state, task.revision_number)}
+          label={taskStateName(
+            task.state,
+            task.revision_number,
+            task.execution_mode,
+          )}
         />
         <ContextHelp id="task" />
       </span>
       <Facts
         rows={[
           ["工单号", task.id],
+          ["执行模式", autonomous ? "完全自主" : null],
+          ["结束原因", autonomous ? task.autonomy_failure_message : null],
           [
             "工单类型",
             {
@@ -842,7 +892,7 @@ export function FactoryTaskDetail({
         />
       )}
       {detail.interactions
-        ?.filter((i) => i.state === "pending")
+        ?.filter((i) => !autonomous && i.state === "pending")
         .map((q) => (
           <FactoryInteraction
             key={q.id}

@@ -67,11 +67,9 @@ impl NtfsIndexRepository {
                 return Err(rusqlite::Error::QueryReturnedNoRows);
             }
 
+            let mut write_entry = transaction.prepare_cached("INSERT INTO ntfs_entries(volume_id,file_reference_number,parent_file_reference_number,name,is_directory,file_attributes,size_bytes,modified_at_utc_ms,last_usn,deleted_at_utc_ms) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(volume_id,file_reference_number) DO UPDATE SET parent_file_reference_number=excluded.parent_file_reference_number,name=excluded.name,is_directory=excluded.is_directory,file_attributes=excluded.file_attributes,size_bytes=excluded.size_bytes,modified_at_utc_ms=excluded.modified_at_utc_ms,last_usn=excluded.last_usn,deleted_at_utc_ms=excluded.deleted_at_utc_ms")?;
             for entry in &page.entries {
-                transaction.execute(
-                    "INSERT INTO ntfs_entries(volume_id,file_reference_number,parent_file_reference_number,name,is_directory,file_attributes,size_bytes,modified_at_utc_ms,last_usn,deleted_at_utc_ms) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(volume_id,file_reference_number) DO UPDATE SET parent_file_reference_number=excluded.parent_file_reference_number,name=excluded.name,is_directory=excluded.is_directory,file_attributes=excluded.file_attributes,size_bytes=excluded.size_bytes,modified_at_utc_ms=excluded.modified_at_utc_ms,last_usn=excluded.last_usn,deleted_at_utc_ms=excluded.deleted_at_utc_ms",
-                    params![page.volume_id, entry.file_reference_number, entry.parent_file_reference_number, entry.name, entry.is_directory, entry.file_attributes, entry.size_bytes, entry.modified_at_utc_ms, entry.last_usn, entry.deleted_at_utc_ms],
-                )?;
+                write_entry.execute(params![page.volume_id, entry.file_reference_number, entry.parent_file_reference_number, entry.name, entry.is_directory, entry.file_attributes, entry.size_bytes, entry.modified_at_utc_ms, entry.last_usn, entry.deleted_at_utc_ms])?;
             }
 
             record_live_activity_events(transaction, page.volume_id, &page.entries)?;
@@ -153,11 +151,9 @@ impl NtfsIndexRepository {
             if !build_exists {
                 return Err(rusqlite::Error::QueryReturnedNoRows);
             }
+            let mut write_entry = transaction.prepare_cached("INSERT INTO ntfs_rebuild_entries(build_id,volume_id,file_reference_number,parent_file_reference_number,name,is_directory,file_attributes,size_bytes,modified_at_utc_ms,last_usn,deleted_at_utc_ms) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11) ON CONFLICT(build_id,file_reference_number) DO UPDATE SET parent_file_reference_number=excluded.parent_file_reference_number,name=excluded.name,is_directory=excluded.is_directory,file_attributes=excluded.file_attributes,size_bytes=excluded.size_bytes,modified_at_utc_ms=excluded.modified_at_utc_ms,last_usn=excluded.last_usn,deleted_at_utc_ms=excluded.deleted_at_utc_ms")?;
             for entry in &page.entries {
-                transaction.execute(
-                    "INSERT INTO ntfs_rebuild_entries(build_id,volume_id,file_reference_number,parent_file_reference_number,name,is_directory,file_attributes,size_bytes,modified_at_utc_ms,last_usn,deleted_at_utc_ms) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11) ON CONFLICT(build_id,file_reference_number) DO UPDATE SET parent_file_reference_number=excluded.parent_file_reference_number,name=excluded.name,is_directory=excluded.is_directory,file_attributes=excluded.file_attributes,size_bytes=excluded.size_bytes,modified_at_utc_ms=excluded.modified_at_utc_ms,last_usn=excluded.last_usn,deleted_at_utc_ms=excluded.deleted_at_utc_ms",
-                    params![build_id, volume_id, entry.file_reference_number, entry.parent_file_reference_number, entry.name, entry.is_directory, entry.file_attributes, entry.size_bytes, entry.modified_at_utc_ms, entry.last_usn, entry.deleted_at_utc_ms],
-                )?;
+                write_entry.execute(params![build_id, volume_id, entry.file_reference_number, entry.parent_file_reference_number, entry.name, entry.is_directory, entry.file_attributes, entry.size_bytes, entry.modified_at_utc_ms, entry.last_usn, entry.deleted_at_utc_ms])?;
             }
             record_rebuild_activity_events(transaction, build_id, volume_id, &page.entries)?;
             for event in &page.events {
@@ -194,9 +190,19 @@ impl NtfsIndexRepository {
                 "DELETE FROM discovered_file_events WHERE volume_id = ?1",
                 [volume_id],
             )?;
+            // A rotated USN journal can cover only hours. MFT enumeration
+            // supplies identities but no timestamps. Carry forward only the
+            // retained observations whose complete file references survived
+            // on this volume; the staged replay can still supersede them.
             transaction.execute(
-                "DELETE FROM ntfs_activity_events WHERE volume_id = ?1",
-                [volume_id],
+                "DELETE FROM ntfs_activity_events AS a
+                 WHERE a.volume_id = ?1 AND (a.day_start_utc_ms < ?2 OR NOT EXISTS (
+                    SELECT 1 FROM ntfs_rebuild_entries e
+                    WHERE e.build_id = ?3 AND e.volume_id = a.volume_id
+                      AND e.file_reference_number = a.file_reference_number
+                      AND e.is_directory = 0 AND e.deleted_at_utc_ms IS NULL
+                 ))",
+                params![volume_id, activity_cutoff(), build_id],
             )?;
             transaction.execute("DELETE FROM ntfs_checkpoints WHERE volume_id = ?1", [volume_id])?;
             transaction.execute(
@@ -208,7 +214,9 @@ impl NtfsIndexRepository {
                 [build_id],
             )?;
             transaction.execute(
-                "INSERT INTO ntfs_activity_events(volume_id,file_reference_number,day_start_utc_ms,occurred_at_utc_ms) SELECT volume_id,file_reference_number,day_start_utc_ms,occurred_at_utc_ms FROM ntfs_rebuild_activity_events WHERE build_id = ?1",
+                "INSERT INTO ntfs_activity_events(volume_id,file_reference_number,day_start_utc_ms,occurred_at_utc_ms) SELECT volume_id,file_reference_number,day_start_utc_ms,occurred_at_utc_ms FROM ntfs_rebuild_activity_events WHERE build_id = ?1
+                 ON CONFLICT(volume_id,file_reference_number,day_start_utc_ms) DO UPDATE SET
+                    occurred_at_utc_ms = MAX(occurred_at_utc_ms, excluded.occurred_at_utc_ms)",
                 [build_id],
             )?;
             transaction.execute(
@@ -408,6 +416,7 @@ impl NtfsIndexRepository {
                     FROM ntfs_entries entry
                     WHERE entry.is_directory = 0
                       AND entry.deleted_at_utc_ms IS NULL
+                      AND entry.modified_at_utc_ms > 0
                       AND entry.modified_at_utc_ms >= ?1
                       AND entry.modified_at_utc_ms < ?2
                       AND NOT EXISTS (
@@ -463,30 +472,32 @@ impl NtfsIndexRepository {
 // bounds the data even when a volume has a busy USN journal.
 const ACTIVITY_RETENTION_DAYS: i64 = 14;
 
+fn activity_cutoff() -> i64 {
+    Local::now()
+        .date_naive()
+        .checked_sub_days(chrono::Days::new(ACTIVITY_RETENTION_DAYS as u64))
+        .and_then(local_day_start_utc_ms)
+        .unwrap_or(i64::MIN)
+}
+
 fn record_live_activity_events(
     transaction: &Transaction<'_>,
     volume_id: i64,
     entries: &[crate::ntfs::IndexEntry],
 ) -> rusqlite::Result<()> {
+    let mut write_entry = transaction.prepare_cached("INSERT INTO ntfs_activity_events(volume_id,file_reference_number,day_start_utc_ms,occurred_at_utc_ms) VALUES (?1,?2,?3,?4) ON CONFLICT(volume_id,file_reference_number,day_start_utc_ms) DO UPDATE SET occurred_at_utc_ms = MAX(occurred_at_utc_ms, excluded.occurred_at_utc_ms)")?;
     for entry in entries {
         let Some((day_start_utc_ms, occurred_at_utc_ms)) = retained_activity(entry) else {
             continue;
         };
-        transaction.execute(
-            "INSERT INTO ntfs_activity_events(volume_id,file_reference_number,day_start_utc_ms,occurred_at_utc_ms) VALUES (?1,?2,?3,?4) ON CONFLICT(volume_id,file_reference_number,day_start_utc_ms) DO UPDATE SET occurred_at_utc_ms = MAX(occurred_at_utc_ms, excluded.occurred_at_utc_ms)",
-            params![
-                volume_id,
-                entry.file_reference_number,
-                day_start_utc_ms,
-                occurred_at_utc_ms,
-            ],
-        )?;
+        write_entry.execute(params![
+            volume_id,
+            entry.file_reference_number,
+            day_start_utc_ms,
+            occurred_at_utc_ms,
+        ])?;
     }
-    let cutoff = Local::now()
-        .date_naive()
-        .checked_sub_days(chrono::Days::new(ACTIVITY_RETENTION_DAYS as u64))
-        .and_then(local_day_start_utc_ms)
-        .unwrap_or(i64::MIN);
+    let cutoff = activity_cutoff();
     transaction.execute(
         "DELETE FROM ntfs_activity_events WHERE day_start_utc_ms < ?1",
         [cutoff],
@@ -500,20 +511,18 @@ fn record_rebuild_activity_events(
     volume_id: i64,
     entries: &[crate::ntfs::IndexEntry],
 ) -> rusqlite::Result<()> {
+    let mut write_entry = transaction.prepare_cached("INSERT INTO ntfs_rebuild_activity_events(build_id,volume_id,file_reference_number,day_start_utc_ms,occurred_at_utc_ms) VALUES (?1,?2,?3,?4,?5) ON CONFLICT(build_id,file_reference_number,day_start_utc_ms) DO UPDATE SET occurred_at_utc_ms = MAX(occurred_at_utc_ms, excluded.occurred_at_utc_ms)")?;
     for entry in entries {
         let Some((day_start_utc_ms, occurred_at_utc_ms)) = retained_activity(entry) else {
             continue;
         };
-        transaction.execute(
-            "INSERT INTO ntfs_rebuild_activity_events(build_id,volume_id,file_reference_number,day_start_utc_ms,occurred_at_utc_ms) VALUES (?1,?2,?3,?4,?5) ON CONFLICT(build_id,file_reference_number,day_start_utc_ms) DO UPDATE SET occurred_at_utc_ms = MAX(occurred_at_utc_ms, excluded.occurred_at_utc_ms)",
-            params![
-                build_id,
-                volume_id,
-                entry.file_reference_number,
-                day_start_utc_ms,
-                occurred_at_utc_ms,
-            ],
-        )?;
+        write_entry.execute(params![
+            build_id,
+            volume_id,
+            entry.file_reference_number,
+            day_start_utc_ms,
+            occurred_at_utc_ms,
+        ])?;
     }
     Ok(())
 }
@@ -523,6 +532,11 @@ fn retained_activity(entry: &crate::ntfs::IndexEntry) -> Option<(i64, i64)> {
         return None;
     }
     let occurred_at_utc_ms = entry.modified_at_utc_ms?;
+    // Snapshot enumeration reports the Windows epoch for every file.
+    // Avoid reading the clock for every undated entry on a large volume.
+    if occurred_at_utc_ms <= 0 {
+        return None;
+    }
     let now = Utc::now().timestamp_millis();
     let earliest = now - ACTIVITY_RETENTION_DAYS * 24 * 60 * 60 * 1_000;
     if occurred_at_utc_ms < earliest {

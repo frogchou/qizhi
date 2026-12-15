@@ -250,6 +250,86 @@ fn keeps_a_today_activity_visible_after_the_file_changes_again_later() {
 }
 
 #[test]
+fn rebuild_keeps_activity_only_for_surviving_files_when_the_journal_rotates() {
+    let db = Database::open(std::path::Path::new(":memory:")).unwrap();
+    let repo = db.ntfs_index();
+    let volume = repo.upsert_volume(&work_volume()).unwrap();
+    let now = chrono::Utc::now().timestamp_millis();
+    let past = now - 86_400_000;
+    let entry = |id: &str, time: Option<i64>| IndexEntry {
+        file_reference_number: id.into(),
+        parent_file_reference_number: None,
+        name: format!("file-{id}.md"),
+        is_directory: false,
+        file_attributes: 0,
+        size_bytes: None,
+        modified_at_utc_ms: time,
+        last_usn: "2".into(),
+        deleted_at_utc_ms: None,
+    };
+    let page = |entries| IndexPage {
+        volume_id: volume.id,
+        entries,
+        events: vec![],
+        checkpoint: UsnCheckpoint {
+            usn_journal_id: "journal".into(),
+            next_usn: "3".into(),
+            first_usn_seen: "1".into(),
+            record_major_version: 2,
+            last_successful_sync_at_utc_ms: now,
+        },
+    };
+    repo.apply_page(&page(vec![
+        entry("1", Some(past)),
+        entry("2", Some(past)),
+        entry("3", Some(past)),
+        entry("4", Some(past)),
+        entry("5", Some(past)),
+    ]))
+    .unwrap();
+    repo.begin_rebuild(volume.id, "build", now).unwrap();
+    repo.stage_rebuild_page(
+        volume.id,
+        "build",
+        &page(vec![
+            entry("1", None),
+            entry("2", Some(now)),
+            entry("4", Some(past + 10)),
+            IndexEntry {
+                deleted_at_utc_ms: Some(now),
+                ..entry("5", None)
+            },
+        ]),
+    )
+    .unwrap();
+    repo.publish_rebuild(volume.id, "build", now).unwrap();
+    let earlier = repo
+        .list_file_candidates_between(past - 1, past + 100)
+        .unwrap();
+    assert_eq!(
+        earlier
+            .iter()
+            .map(|x| (x.file_reference_number.as_str(), x.modified_at_utc_ms))
+            .collect::<Vec<_>>(),
+        vec![("4", past + 10), ("1", past), ("2", past)]
+    );
+    assert_eq!(
+        repo.list_file_candidates_between(now - 1, now + 1)
+            .unwrap()
+            .len(),
+        1
+    );
+    // A removed FRN resurfacing after another replay must not inherit old activity.
+    repo.apply_page(&page(vec![entry("3", Some(now)), entry("5", Some(now))]))
+        .unwrap();
+    assert_eq!(
+        repo.list_file_candidates_between(past - 1, past + 100)
+            .unwrap(),
+        earlier
+    );
+}
+
+#[test]
 fn rejects_a_page_for_an_unknown_volume_without_advancing_a_checkpoint() {
     let path = temporary_database_path("ntfs-index-atomic");
     let database = Database::open(&path).expect("database opens");

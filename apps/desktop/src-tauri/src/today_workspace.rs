@@ -109,12 +109,6 @@ impl fmt::Display for WorkspaceBuildError {
 }
 
 #[derive(Clone, Debug)]
-struct WorkspaceFile {
-    record: FileRecord,
-    normalized_path: String,
-}
-
-#[derive(Clone, Debug)]
 struct DirectoryNode {
     id: String,
     display_path: String,
@@ -151,7 +145,7 @@ impl DirectoryNode {
 pub struct WorkspaceTree {
     directories: HashMap<String, DirectoryNode>,
     directory_ids: HashMap<String, String>,
-    files: HashMap<i64, WorkspaceFile>,
+    files: HashMap<i64, FileRecord>,
     visible_file_ids: BTreeSet<i64>,
     root_keys: HashSet<String>,
     top_contexts: BTreeSet<String>,
@@ -202,7 +196,7 @@ impl WorkspaceTree {
         }
 
         let mut directories = HashMap::<String, DirectoryNode>::new();
-        let mut files = HashMap::<i64, WorkspaceFile>::new();
+        let mut files = HashMap::<i64, FileRecord>::new();
         let mut visible_file_ids = BTreeSet::new();
         let root_keys = roots
             .iter()
@@ -215,8 +209,7 @@ impl WorkspaceTree {
             })
             .collect::<HashSet<_>>();
 
-        for record in deduplicated.into_values() {
-            let normalized_path = workspace_path_key(&record.canonical_path);
+        for (normalized_path, record) in deduplicated {
             let Some((root_key, _)) = roots
                 .iter()
                 .filter(|(root, _)| is_same_or_descendant(&normalized_path, root))
@@ -252,13 +245,7 @@ impl WorkspaceTree {
                     visible_file_ids.insert(record.id);
                 }
             }
-            files.insert(
-                record.id,
-                WorkspaceFile {
-                    record,
-                    normalized_path,
-                },
-            );
+            files.insert(record.id, record);
         }
 
         let mut tree = Self {
@@ -418,9 +405,14 @@ impl WorkspaceTree {
         deepest
             .iter()
             .filter(|candidate| {
-                !deepest
-                    .iter()
-                    .any(|other| other != *candidate && is_same_or_descendant(candidate, other))
+                let mut parent = self.directories[*candidate].parent.as_ref();
+                while let Some(path) = parent {
+                    if deepest.contains(path) {
+                        return false;
+                    }
+                    parent = self.directories[path].parent.as_ref();
+                }
+                true
             })
             .cloned()
             .collect()
@@ -432,14 +424,18 @@ impl WorkspaceTree {
             .iter()
             .filter_map(|path| self.directory_entry(path))
             .collect::<Vec<_>>();
-        let covered = self.top_contexts.iter().collect::<Vec<_>>();
-        entries.extend(self.visible_file_ids.iter().filter_map(|id| {
-            let file = self.files.get(id)?;
-            (!covered
+        let covered: HashSet<i64> = self
+            .top_contexts
+            .iter()
+            .filter_map(|path| self.directories.get(path))
+            .flat_map(|node| node.visible_subtree_files.iter().copied())
+            .collect();
+        entries.extend(
+            self.visible_file_ids
                 .iter()
-                .any(|directory| is_same_or_descendant(&file.normalized_path, directory)))
-            .then(|| self.file_entry(file))
-        }));
+                .filter(|id| !covered.contains(*id))
+                .filter_map(|id| self.files.get(id).map(|file| self.file_entry(file))),
+        );
         entries
     }
 
@@ -447,44 +443,39 @@ impl WorkspaceTree {
         let Some(parent) = self.directories.get(path) else {
             return vec![];
         };
-        let shown_children = parent
+        // Every non-empty direct child is itself a row. Descendant files
+        // already belong to those rows, so only emit this level's files.
+        let mut entries = parent
             .children
             .iter()
-            .filter(|child| {
-                self.directories
-                    .get(*child)
-                    .is_some_and(|node| !node.visible_subtree_files.is_empty())
-            })
-            .cloned()
-            .collect::<BTreeSet<_>>();
-        let mut entries = shown_children
-            .iter()
-            .filter_map(|child| self.directory_entry(child))
+            .filter_map(|path| self.directory_entry(path))
             .collect::<Vec<_>>();
-        entries.extend(parent.visible_subtree_files.iter().filter_map(|id| {
-            let file = self.files.get(id)?;
-            (!shown_children
+        entries.extend(
+            parent
+                .direct_visible_files
                 .iter()
-                .any(|child| is_same_or_descendant(&file.normalized_path, child)))
-            .then(|| self.file_entry(file))
-        }));
+                .filter_map(|id| self.files.get(id).map(|file| self.file_entry(file))),
+        );
         entries
     }
 
     fn directory_entry(&self, path: &str) -> Option<WorkspaceEntry> {
         let node = self.directories.get(path)?;
+        if node.visible_subtree_files.is_empty() {
+            return None;
+        }
         let modified = node
             .visible_subtree_files
             .iter()
             .filter_map(|id| self.files.get(id))
-            .map(|file| file.record.modified_at_utc_ms)
+            .map(|file| file.modified_at_utc_ms)
             .max()
             .unwrap_or_default();
         let size_bytes = node
             .visible_subtree_files
             .iter()
             .filter_map(|id| self.files.get(id))
-            .map(|file| file.record.size_bytes)
+            .map(|file| file.size_bytes)
             .sum();
         let child_directory_count = node
             .children
@@ -515,24 +506,24 @@ impl WorkspaceTree {
         })
     }
 
-    fn file_entry(&self, file: &WorkspaceFile) -> WorkspaceEntry {
+    fn file_entry(&self, file: &FileRecord) -> WorkspaceEntry {
         WorkspaceEntry {
-            id: format!("f:{}", file.record.id),
+            id: format!("f:{}", file.id),
             kind: WorkspaceEntryKind::File,
-            name: Path::new(&file.record.canonical_path)
+            name: Path::new(&file.canonical_path)
                 .file_name()
                 .and_then(|value| value.to_str())
-                .unwrap_or(&file.record.canonical_path)
+                .unwrap_or(&file.canonical_path)
                 .to_owned(),
-            canonical_path: file.record.canonical_path.clone(),
-            file_id: Some(file.record.id),
-            modified_at_utc_ms: file.record.modified_at_utc_ms,
-            size_bytes: file.record.size_bytes,
-            source: file.record.source.clone(),
+            canonical_path: file.canonical_path.clone(),
+            file_id: Some(file.id),
+            modified_at_utc_ms: file.modified_at_utc_ms,
+            size_bytes: file.size_bytes,
+            source: file.source.clone(),
             file_count: 1,
             child_directory_count: 0,
             has_children: false,
-            value_summary: self.value_summary(&[file.record.id]),
+            value_summary: self.value_summary(&[file.id]),
         }
     }
 
@@ -713,10 +704,15 @@ fn ensure_directory_chain(
     normalized_path: &str,
     root: &str,
 ) {
+    // Every existing directory is already linked to its owning root. Only
+    // build the missing suffix, even for thousands of siblings at depth.
+    if directories.contains_key(normalized_path) {
+        return;
+    }
     let mut chain = Vec::<(String, String)>::new();
     let mut display = display_path.to_owned();
     let mut normalized = normalized_path.to_owned();
-    while normalized != root && is_same_or_descendant(&normalized, root) {
+    while !directories.contains_key(&normalized) && is_same_or_descendant(&normalized, root) {
         chain.push((normalized.clone(), display.clone()));
         let Some(parent) = Path::new(&display).parent() else {
             break;
@@ -725,7 +721,7 @@ fn ensure_directory_chain(
         normalized = workspace_path_key(&display);
     }
     chain.reverse();
-    let mut parent = root.to_owned();
+    let mut parent = normalized;
     for (normalized, display) in chain {
         directories.entry(normalized.clone()).or_insert_with(|| {
             DirectoryNode::new(display, normalized.clone(), Some(parent.clone()))

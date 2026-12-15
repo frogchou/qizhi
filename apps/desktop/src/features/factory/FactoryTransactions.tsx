@@ -20,7 +20,7 @@ import {
 import { factoryApi } from "./factory-client";
 import { useFactoryRead } from "./factory-feed";
 import {
-  stateName,
+  taskStateName,
   when,
   type OpenTask,
   type TaskDetail,
@@ -42,6 +42,9 @@ import {
 export type { TransactionLink } from "./transaction-data";
 const statusLabel = (status: Transaction["status"]) =>
   status === "completed" ? "已结束" : "进行中";
+const taskStatus = (task: TransactionTask) =>
+  (task.executionMode === "fully_autonomous" ? "完全自主 · " : "") +
+  taskStateName(task.state, 0, task.executionMode);
 const memoryLabels: Record<string, string> = {
   decision: "正式记忆",
   decision_revoked: "正式记忆已废止",
@@ -658,7 +661,7 @@ function TransactionWorkspace({
                 <small>已加载 {item.tasks.length} 张</small>
               </div>
               <p className="live-subtle">
-                所有参与人都能查看需求、附件和产出。工单执行和验收由发起人处理。
+                所有参与人都能查看需求、附件和产出。需要人工补充信息或验收时，由发起人处理。
               </p>
             </>
           )}
@@ -677,7 +680,7 @@ function TransactionWorkspace({
                   ) : (
                     <strong>{task.goal}</strong>
                   )}
-                  <Badge value={task.state} />
+                  <Badge value={task.state} label={taskStatus(task)} />
                 </div>
                 <small>
                   {task.requester?.name}
@@ -774,7 +777,7 @@ function TransactionWorkspace({
                     }
                   >
                     {showExecution ? "查看工单执行记录" : "查看工单交付"}
-                    {task ? " · " + stateName(task.state) : ""}
+                    {task ? " · " + taskStatus(task) : ""}
                   </button>
                 )}
               </article>

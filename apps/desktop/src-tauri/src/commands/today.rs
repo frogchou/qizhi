@@ -27,8 +27,19 @@ use crate::{
 use crate::database::{AppError, repositories::FileRepository};
 #[cfg(target_os = "macos")]
 use crate::file_index::macos::{MacRootCoverage, MacRootState};
+#[cfg(windows)]
+use crate::file_index::recovery::store_snapshot;
 #[cfg(not(target_os = "macos"))]
 use crate::file_index::{IndexPeriod, IndexRefresh};
+#[cfg(not(any(windows, target_os = "macos")))]
+fn store_snapshot(
+    files: &FileRepository,
+    request: &IndexRefresh<'_>,
+    snapshot: crate::file_index::IndexSnapshot,
+) -> Result<usize, AppError> {
+    files.replace_indexed_for_local_day(request.range, &snapshot.records)?;
+    Ok(snapshot.records.len())
+}
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -286,20 +297,18 @@ fn refresh(state: &AppState) -> Result<TodayReady, TodayUnavailable> {
             .map_err(|_| unavailable("无法读取本地 NTFS 索引结果。"));
         }
         let range = LocalDayRange::new(start, end);
+        let request = IndexRefresh {
+            period: IndexPeriod::Today,
+            range,
+            roots: &roots,
+            exclusions: &exclusions,
+            categories: &file_categories,
+        };
         let snapshot = state
             .file_index
-            .refresh_range(IndexRefresh {
-                period: IndexPeriod::Today,
-                range,
-                roots: &roots,
-                exclusions: &exclusions,
-                categories: &file_categories,
-            })
+            .refresh_range(request)
             .map_err(|error| unavailable(error.to_string()))?;
-        state
-            .database
-            .files()
-            .replace_indexed_for_local_day(range, &snapshot.records)
+        store_snapshot(&state.database.files(), &request, snapshot)
             .map_err(|_| unavailable("无法保存本地 NTFS 索引结果。"))?;
         cached_snapshot_for_range(
             state.database.files(),
@@ -648,7 +657,15 @@ pub async fn sync_workspace_index(
                 "today-index",
                 &format!("synchronizing {scope:?} workspace, cold={cold}"),
             );
-            let result = if cold {
+            let restored = if cold {
+                crate::file_index::recovery::preview_verified(&files, &request).unwrap_or_default()
+            } else {
+                0
+            };
+            if restored > 0 {
+                let _ = preview.send(restored);
+            }
+            let result = if cold && restored == 0 {
                 state.file_index.refresh_with_preview(request, |partial| {
                     let added = files
                         .publish_index_preview(range, &partial.records)
@@ -664,14 +681,12 @@ pub async fn sync_workspace_index(
                 state.logger.error("today-index", &error.to_string());
                 error.to_string()
             })?;
-            files
-                .replace_indexed_for_local_day(range, &snapshot.records)
-                .map_err(save_error)?;
+            let observed = snapshot.records.len();
+            let total = store_snapshot(&files, &request, snapshot).map_err(save_error)?;
             state.logger.info(
                 "today-index",
                 &format!(
-                    "synchronized {scope:?} workspace, {} files",
-                    snapshot.records.len()
+                    "synchronized {scope:?} workspace, {total} files ({observed} from service)"
                 ),
             );
             Ok(())
@@ -787,20 +802,18 @@ fn recent_snapshot(state: &AppState, days: u8) -> Result<TodayReady, TodayUnavai
         let (roots, exclusions, file_categories) = rules(state)?;
         let (start, end) = recent_day_bounds(days);
         let range = LocalDayRange::new(start, end);
+        let request = IndexRefresh {
+            period: IndexPeriod::Recent,
+            range,
+            roots: &roots,
+            exclusions: &exclusions,
+            categories: &file_categories,
+        };
         let snapshot = state
             .file_index
-            .refresh_range(IndexRefresh {
-                period: IndexPeriod::Recent,
-                range,
-                roots: &roots,
-                exclusions: &exclusions,
-                categories: &file_categories,
-            })
+            .refresh_range(request)
             .map_err(|error| unavailable(error.to_string()))?;
-        state
-            .database
-            .files()
-            .replace_indexed_for_local_day(range, &snapshot.records)
+        store_snapshot(&state.database.files(), &request, snapshot)
             .map_err(|_| unavailable("无法保存过去的本地 NTFS 索引结果。"))?;
         cached_snapshot_for_range(
             state.database.files(),

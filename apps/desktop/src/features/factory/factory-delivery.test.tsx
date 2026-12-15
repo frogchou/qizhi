@@ -109,6 +109,48 @@ afterEach(() => {
 });
 
 describe("factory delivery", () => {
+  it.each(["awaiting_user_input", "awaiting_review"])(
+    "lets the platform handle %s for a fully autonomous order",
+    (state) => {
+      const value = detail();
+      Object.assign(value.task, {
+        state,
+        execution_mode: "fully_autonomous",
+        acceptance_mode: "platform_auto",
+      });
+      value.interactions = [
+        { id: "q", title: "请补充资料", prompt: "填写偏好", state: "pending" },
+      ];
+      show(value, "quality");
+      expect(screen.getByText("完全自主")).toBeVisible();
+      expect(screen.getByRole("button", { name: "停止工单" })).toBeEnabled();
+      expect(screen.queryByText("请补充资料")).toBeNull();
+      expect(screen.queryByRole("button", { name: "确认验收" })).toBeNull();
+      expect(screen.queryByText(/待人工验收|待补充输入/)).toBeNull();
+    },
+  );
+  it("reports the reason an autonomous order ended", () => {
+    const value = detail();
+    Object.assign(value.task, {
+      state: "failed",
+      source_system: "scheduled",
+      execution_mode: "fully_autonomous",
+      autonomy_failure_message: "缺少必要资料",
+    });
+    show(value);
+    expect(screen.getByText("缺少必要资料")).toBeVisible();
+    expect(screen.getByText("定时任务")).toBeVisible();
+  });
+  it("never attributes platform acceptance to a person on an autonomous order", () => {
+    const value = detail();
+    value.task.execution_mode = "fully_autonomous";
+    value.acceptanceRounds = [
+      { ...round("r", 1, 1, "结论"), decision: "accept" },
+    ];
+    show(value);
+    expect(screen.getByText(/由中台自动验收通过/)).toBeVisible();
+    expect(screen.queryByText(/人工验收通过/)).toBeNull();
+  });
   it.each([
     ["feishu", "group", true],
     ["feishu", "p2p", false],

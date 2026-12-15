@@ -210,6 +210,7 @@ async function install(page: Page, personal: boolean) {
       occurredAt: now(),
     };
     let reviewed = false;
+    let scheduled: Record<string, unknown> | null = null;
     let transaction:
       | {
           id: string;
@@ -436,6 +437,83 @@ async function install(page: Page, personal: boolean) {
       if (state.disconnect) throw new Error("中台暂时不可用");
       const url = new URL(args.path!, "http://factory.test"),
         path = url.pathname;
+      if (path === "/v1/schedules" && args.method === "GET")
+        return {
+          owners: [
+            { id: "owner-a", name: "项目组", email: true, feishu: true },
+            ...(personal
+              ? []
+              : [
+                  { id: "owner-b", name: "运营组", email: false, feishu: true },
+                ]),
+          ],
+          items: scheduled ? [scheduled] : [],
+        };
+      if (
+        args.method === "POST" &&
+        (path === "/v1/schedules" || path === "/v1/schedules/plan-a")
+      ) {
+        const version = Number(scheduled?.version ?? 0);
+        if (scheduled && version !== args.body?.version)
+          throw Error("版本已变化（HTTP 409）");
+        scheduled = {
+          id: "plan-a",
+          ownerName: "项目组",
+          ownerId: "owner-a",
+          enabled: true,
+          nextAt: "2026-12-16T02:00:00.000Z",
+          ...scheduled,
+          ...args.body,
+          version: version + 1,
+        };
+        return scheduled;
+      }
+      if (
+        path === "/v1/schedules/plan-a/runs" &&
+        url.searchParams.get("before") === "2026-12-14T02:00:00.000Z"
+      )
+        return {
+          items: [
+            {
+              dueAt: "2026-12-13T02:00:00.000Z",
+              startedAt: "2026-12-13T02:00:02.000Z",
+              goal: "前一期供应商摘要",
+              taskId: "task-delivered",
+              state: "accepted",
+              executionMode: "fully_autonomous",
+              channels: ["email"],
+              email: "sent",
+            },
+          ],
+          more: false,
+        };
+      if (path === "/v1/schedules/plan-a/runs")
+        return {
+          items: [
+            {
+              dueAt: "2026-12-15T02:00:00.000Z",
+              startedAt: "2026-12-15T02:00:04.000Z",
+              goal: "整理供应商采购文件，列出需要跟进的事项。",
+              taskId: "task-delivered",
+              state: "accepted",
+              executionMode: "fully_autonomous",
+              channels: ["email", "feishu"],
+              email: "sent",
+              feishu: "sent",
+            },
+            {
+              dueAt: "2026-12-14T02:00:00.000Z",
+              startedAt: "2026-12-14T02:00:02.000Z",
+              goal: "整理供应商采购文件，列出需要跟进的事项。",
+              taskId: null,
+              state: null,
+              error: "所属令牌的反馈方式未绑定",
+              channels: ["email"],
+              email: "cancelled",
+            },
+          ],
+          more: true,
+        };
       if (path === "/v1/transactions" && args.method === "POST") {
         transaction = {
           id: "portal",
@@ -524,7 +602,11 @@ async function install(page: Page, personal: boolean) {
           return state.release;
         }
       }
-      if (path === "/v1/session") return { role: personal ? "user" : "admin" };
+      if (path === "/v1/session")
+        return {
+          role: personal ? "user" : "admin",
+          supportsFullyAutonomous: true,
+        };
       if (personal && path === "/v1/knowledge/knowledge_datasets_list")
         return { items: [{ id: "product", name: "产品库" }], nextPage: null };
       if (path.endsWith("/overview")) {
@@ -1638,6 +1720,103 @@ test("独立智能体管理区分工厂状态，支持搜索新建编辑详情�
   await expect(row("验收核对助手")).toHaveCount(0);
   expect(model.calls.filter((c) => c.operation === "archive")).toHaveLength(1);
 });
+
+for (const personal of [true, false]) {
+  test(
+    "定时任务可管理计划并从执行记录打开交付成果 · " +
+      (personal ? "个人" : "管理员"),
+    { tag: personal ? "@user" : "@admin" },
+    async ({ page }, info) => {
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      page.on("console", (e) => {
+        if (["error", "warning"].includes(e.type())) errors.push(e.text());
+      });
+      await page.setViewportSize(
+        personal ? { width: 1024, height: 680 } : { width: 1280, height: 820 },
+      );
+      await expect(page).toHaveTitle("栖知");
+      await expect(page).toHaveURL(/127\.0\.0\.1:\d+\/$/);
+      const tabs = page.locator(".fc-head .fc-tabs button");
+      await expect(tabs).toHaveText([
+        personal ? "园区" : "全厂总览",
+        "事务",
+        "定时任务",
+        "跟随工单",
+      ]);
+      const button = (name: string) =>
+        page.getByRole("button", { name, exact: true });
+      await button("定时任务").click();
+      await expect(button("定时任务")).toHaveAttribute("aria-pressed", "true");
+      const panel = page.locator(".live-inspector");
+      await expect(panel.getByText("还没有定时任务")).toBeVisible();
+      await button("新建定时任务").click();
+      const dialog = page.getByRole("dialog", { name: "新建定时任务" });
+      if (!personal) await dialog.getByRole("combobox").selectOption("owner-a");
+      else await expect(dialog.getByRole("combobox")).toHaveCount(0);
+      const goal = "整理供应商采购文件，列出需要跟进的事项。";
+      await dialog.getByLabel("工单内容").fill(goal);
+      await dialog.getByLabel("飞书").check();
+      await expect(dialog.getByLabel("邮件")).toBeChecked();
+      await expect(dialog.getByText(/仅支持完全自主/)).toBeVisible();
+      await page.screenshot({ path: info.outputPath("schedule-create.png") });
+      await button("创建并启用").click();
+      await expect(panel.getByText(goal)).toBeVisible();
+      await expect(panel.getByText(/下次执行.*10:00/)).toBeVisible();
+      await button("关闭提示").first().click();
+      await page.screenshot({ path: info.outputPath("schedule-list.png") });
+      await button("暂停").click();
+      await expect(panel.getByText("已暂停", { exact: true })).toBeVisible();
+      await button("编辑").click();
+      await button("工作日 09:00").click();
+      await button("保存修改").click();
+      await expect(panel.getByText("工作日 09:00")).toBeVisible();
+      await button("恢复").click();
+      await expect(panel.getByText("已启用", { exact: true })).toBeVisible();
+      await button("执行记录").click();
+      await expect(panel.getByText("邮件 · 已发送")).toBeVisible();
+      await expect(panel.getByText("飞书 · 已发送")).toBeVisible();
+      await expect(panel.getByText("未开单")).toBeVisible();
+      await expect(button("关闭提示")).toHaveCount(0, { timeout: 10000 });
+      await page.screenshot({ path: info.outputPath("schedule-runs.png") });
+      await panel.getByRole("button", { name: "下一页" }).click();
+      await expect(panel.getByText("前一期供应商摘要")).toBeVisible();
+      await button("查看工单").click();
+      await expect(
+        panel.getByText("核对结果.txt", { exact: false }).first(),
+      ).toBeVisible();
+      await panel.getByRole("button", { name: /返回上一级/ }).click();
+      await expect(panel.getByText("前一期供应商摘要")).toBeVisible();
+      await panel.getByRole("button", { name: "上一页" }).click();
+      await expect(panel.getByText("邮件 · 已发送")).toBeVisible();
+      const saved = await page.evaluate(() =>
+        window.factoryLiveFixture.calls
+          .filter(
+            (c) => c.path?.startsWith("/v1/schedules") && c.method === "POST",
+          )
+          .map((c) => c.body),
+      );
+      expect(saved).toEqual([
+        {
+          cron: "0 10 * * *",
+          goal,
+          channels: ["email", "feishu"],
+          ...(personal ? {} : { ownerId: "owner-a" }),
+        },
+        { enabled: false, version: 1 },
+        {
+          cron: "0 9 * * 1-5",
+          goal,
+          channels: ["email", "feishu"],
+          version: 2,
+        },
+        { enabled: true, version: 3 },
+      ]);
+      await expect(page.locator("vite-error-overlay")).toHaveCount(0);
+      expect(errors).toEqual([]);
+    },
+  );
+}
 
 test("从事务创建项目和工单，跟随工单笔记并查看已归档的事务记忆", async ({
   page,
@@ -3193,6 +3372,51 @@ test("验收传真实轮次，交付按任务和制品编号下载，新需求�
     acceptanceMode: "human_review",
   });
 });
+test(
+  "桌面普通工单可选择完全自主，保留人工验收默认值",
+  { tag: "@user" },
+  async ({ page }, info) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.on("console", (e) => {
+      if (["warning", "error"].includes(e.type())) errors.push(e.text());
+    });
+    await page.getByRole("button", { name: /新建需求/ }).click();
+    const dialog = page.getByRole("dialog", { name: "新建需求" });
+    await expect(page).toHaveTitle(/栖知/);
+    await expect(dialog.getByRole("radio", { name: "人工验收" })).toBeChecked();
+    await dialog
+      .getByLabel("需求内容")
+      .fill("搜索过去 24 小时美国重要新闻，整理中文简报并列出原文链接。");
+    await dialog.getByRole("radio", { name: "完全自主" }).check();
+    await expect(dialog.getByText(/中台自主处理提问和验收/)).toBeVisible();
+    await expect(page.locator("vite-error-overlay")).toHaveCount(0);
+    const submit = dialog.getByRole("button", { name: "提交并跟随" });
+    await expect(submit).toBeInViewport();
+    await dialog.screenshot({ path: info.outputPath("autonomous.png") });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(submit).toBeInViewport();
+    expect(
+      await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    await dialog.screenshot({ path: info.outputPath("autonomous-narrow.png") });
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await dialog.getByRole("button", { name: "提交并跟随" }).click();
+    await expect(dialog).not.toBeVisible();
+    const request = await page.evaluate(() =>
+      window.factoryLiveFixture.calls.find(
+        (c) => c.method === "POST" && c.path === "/v1/tasks",
+      ),
+    );
+    expect(request?.body).toMatchObject({
+      sourceSystem: "qizhi_desktop",
+      acceptanceMode: "platform_auto",
+      executionMode: "fully_autonomous",
+    });
+    expect(errors).toEqual([]);
+  },
+);
+
 test("生产线按实例与版本分类，支持键盘切换、工单追踪与返回原列表", async ({
   page,
 }, info) => {

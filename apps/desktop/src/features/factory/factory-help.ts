@@ -4,6 +4,7 @@ export type FactoryHelpId =
   | "runtime-codex"
   | "runtime-unknown"
   | "task"
+  | "schedules"
   | "agent"
   | "agent-version"
   | "orchestration"
@@ -51,6 +52,11 @@ const helpCatalogue: Record<FactoryHelpId, FactoryHelp> = {
   task: {
     title: "工单",
     description: "一次需求从接收、规划、执行到验收的完整记录。",
+  },
+  schedules: {
+    title: "定时任务",
+    description:
+      "按北京时间自动创建完全自主工单。请先在中台控制台绑定邮箱或飞书。暂停只影响后续开单，已创建的工单继续执行。在执行记录里可查看工单结果及各渠道发送状态。",
   },
   agent: {
     title: "智能体包",
@@ -115,6 +121,7 @@ export const factoryHelpGroups: FactoryHelpGroup[] = [
     description: "从需求接收、编排到实例执行的关键概念。",
     ids: [
       "task",
+      "schedules",
       "agent",
       "agent-version",
       "orchestration",

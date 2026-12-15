@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     let callbackId = 1;
+    let pastReady = false;
     const callbacks = new Map<number, (data: unknown) => void>();
     const samples = [
       { name: "周报-01.docx", status: "待分析" },
@@ -78,8 +79,20 @@ test.beforeEach(async ({ page }) => {
               },
             ],
           });
+        if (command === "sync_workspace_index") {
+          const preview = args?.preview as {
+            onmessage?: (size: number) => void;
+          };
+          if (args?.scope === "recent") {
+            pastReady = true;
+            preview?.onmessage?.(2);
+          }
+          return Promise.resolve();
+        }
         if (command === "query_today_workspace") {
           const input = args?.input as {
+            scope?: string;
+            days?: number;
             category?: string;
             search?: string;
             sort?: string;
@@ -118,6 +131,26 @@ test.beforeEach(async ({ page }) => {
               valueSummary,
             };
           });
+          if (input.scope === "recent") {
+            if (input.days !== 5) throw Error("近期窗口应为五个完整自然日");
+            const entries = pastReady
+              ? values.slice(0, 2).map((row, i) => {
+                  const name = ["周会纪要.md", "上周预算.xlsx"][i];
+                  return {
+                    ...row,
+                    name,
+                    canonicalPath: "D:\\工作\\" + name,
+                    modifiedAtUtcMs: Date.now() - (i + 1) * 86400000,
+                  };
+                })
+              : [];
+            return Promise.resolve({
+              queryId: "past-work",
+              entries,
+              nextCursor: null,
+              totalFileCount: entries.length,
+            });
+          }
           values = values.filter((entry) => {
             const extension = entry.name.split(".").pop()?.toLowerCase() ?? "";
             if (input.category === "documents")
@@ -251,6 +284,38 @@ test.beforeEach(async ({ page }) => {
       },
     };
   });
+});
+
+test("Windows 的过去从空缓存恢复文件，切回今日不混入昨天的记录", async ({
+  page,
+}, info) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => {
+    if (["error", "warning"].includes(m.type())) errors.push(m.text());
+  });
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await page.goto("/");
+  await expect(page).toHaveTitle("栖知");
+  await expect(page).toHaveURL(/127\.0\.0\.1:\d+\/$/);
+  await page.evaluate(() =>
+    Object.defineProperty(window, "isTauri", {
+      configurable: true,
+      value: true,
+    }),
+  );
+  await page.getByRole("button", { name: "今日", exact: true }).click();
+  await expect(page.getByText("周报-01.docx", { exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "过去" }).click();
+  await expect(page.getByText("周会纪要.md", { exact: true })).toBeVisible();
+  await expect(page.getByText("上周预算.xlsx", { exact: true })).toBeVisible();
+  await expect(page.getByText("周报-01.docx", { exact: true })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("past.png") });
+  await page.getByRole("tab", { name: "今日" }).click();
+  await expect(page.getByText("周报-01.docx", { exact: true })).toBeVisible();
+  await expect(page.getByText("周会纪要.md", { exact: true })).toHaveCount(0);
+  await expect(page.locator("vite-error-overlay")).toHaveCount(0);
+  expect(errors).toEqual([]);
 });
 
 test("summary opens immediately, streams formatted Markdown, and keeps a rounded split action", async ({

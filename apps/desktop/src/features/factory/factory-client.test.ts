@@ -5,6 +5,39 @@ import { factoryOrigin, validFactoryRoute } from "./factory-routes";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("factory desktop transport", () => {
+  it("accepts only schedule operations and a single UTC run cursor", async () => {
+    const invoke = vi.fn().mockResolvedValue({});
+    vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+    const base = "/v1/schedules";
+    const before = "2026-12-14T02%3A00%3A00.000Z";
+    await factoryApi.get(base);
+    await factoryApi.post(base, { goal: "整理新闻" });
+    await factoryApi.post(`${base}/abc-1`, { enabled: false, version: 2 });
+    await factoryApi.get(`${base}/abc-1/runs`);
+    await factoryApi.get(`${base}/abc-1/runs?before=${before}`);
+    expect(
+      invoke.mock.calls.map(([, args]) => [args.method, args.path]),
+    ).toEqual([
+      ["GET", base],
+      ["POST", base],
+      ["POST", base + "/abc-1"],
+      ["GET", base + "/abc-1/runs"],
+      ["GET", base + "/abc-1/runs?before=" + before],
+    ]);
+    for (const [method, suffix] of [
+      ["GET", "?ownerId=other"],
+      ["GET", "/../runs"],
+      ["GET", "/%2F/runs"],
+      ["GET", "/a/runs?before=bad"],
+      ["GET", "/a/runs?before=" + before + "&limit=20"],
+      ["GET", "/a/runs?before=" + before + "&before=" + before],
+      ["POST", "/a/runs"],
+      ["GET", "/a"],
+      ["DELETE", "/a"],
+      ["PATCH", "/a"],
+    ])
+      expect(validFactoryRoute(method, base + suffix), suffix).toBe(false);
+  });
   it("scopes transaction writes and downloads to their documented routes", async () => {
     const invoke = vi.fn().mockResolvedValue({});
     vi.stubGlobal("__TAURI_INTERNALS__", { invoke });

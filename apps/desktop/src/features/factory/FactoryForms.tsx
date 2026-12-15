@@ -1,5 +1,6 @@
 import { FeedbackNotice } from "../../components/FeedbackNotice";
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
+import { FullyAutonomousSupport } from "./FactorySession";
 import { TaskAuthorization, useTaskAuthorization } from "./TaskAuthorization";
 import type { TaskScope } from "./assembly-model";
 import { factoryApi } from "./factory-client";
@@ -11,6 +12,21 @@ import { Modal, useAction } from "./FactoryControls";
 import type { OpenTask } from "./factory-model";
 import { audience, versionOf, type TransactionLink } from "./transaction-data";
 import { transactionRoot } from "./factory-routes";
+
+const orderModes = [
+  ["human_review", "人工验收", "需要补充信息时由你回答，最终交付由你确认。"],
+  [
+    "platform_auto",
+    "平台自动验收",
+    "中台自动核验，必要时仍会请你补充信息或验收。",
+  ],
+  [
+    "fully_autonomous",
+    "完全自主",
+    "中台自主处理提问和验收。请提前提供必要资料和授权，无法继续时工单将结束并说明原因。",
+  ],
+] as const;
+type OrderMode = (typeof orderModes)[number][0];
 
 export function RequirementForm({
   seed,
@@ -37,8 +53,11 @@ export function RequirementForm({
   const changed = reviewedVersion !== transaction?.version;
   const completed = transaction?.status === "completed";
   const lastSubmission = useRef<{ body: string; key: string } | null>(null);
+  const supported = useContext(FullyAutonomousSupport);
+  const [mode, setMode] = useState<OrderMode>("human_review");
+  const autonomous = mode === "fully_autonomous";
+  const unsupported = autonomous && !supported;
   const [goal, setGoal] = useState(""),
-    [manual, setManual] = useState(true),
     action = useAction(refresh);
   return (
     <Modal
@@ -54,6 +73,7 @@ export function RequirementForm({
           if (
             !goal.trim() ||
             !auth.ready ||
+            unsupported ||
             stale ||
             changed ||
             completed ||
@@ -65,7 +85,8 @@ export function RequirementForm({
             const inputIds = await attachments.resolveIds();
             const body = {
               goal: auth.goal(goal.trim()),
-              acceptanceMode: manual ? "human_review" : "platform_auto",
+              acceptanceMode: autonomous ? "platform_auto" : mode,
+              ...(autonomous ? { executionMode: mode } : {}),
               sourceSystem: "qizhi_desktop",
               ...auth.body,
               ...(transaction ? versionOf(transaction) : {}),
@@ -148,14 +169,36 @@ export function RequirementForm({
           disabled={action.busy || stale}
         />
         <TaskAuthorization auth={auth} disabled={action.busy || stale} />
-        <label className="fc-check">
-          <input
-            type="checkbox"
-            checked={manual}
-            onChange={(e) => setManual(e.target.checked)}
-          />{" "}
-          由我确认最终交付
-        </label>
+        <fieldset
+          className="fc-order-modes"
+          disabled={action.busy || attachments.busy}
+        >
+          <legend>执行模式</legend>
+          {orderModes.map(([value, title, help]) => {
+            const disabled = value === "fully_autonomous" && !supported;
+            return (
+              <label key={value}>
+                <input
+                  type="radio"
+                  name="orderMode"
+                  checked={mode === value}
+                  value={value}
+                  disabled={disabled}
+                  onChange={() => setMode(value)}
+                  aria-label={title}
+                />
+                <span>
+                  <strong>{title}</strong>
+                  <small>
+                    {disabled
+                      ? "当前中台尚未提供此模式，请升级中台后重连。"
+                      : help}
+                  </small>
+                </span>
+              </label>
+            );
+          })}
+        </fieldset>
         <p className="live-subtle">提交来源 · 栖知桌面端</p>
         <FeedbackNotice
           tone="error"
@@ -175,6 +218,7 @@ export function RequirementForm({
             disabled={
               !goal.trim() ||
               !auth.ready ||
+              unsupported ||
               action.busy ||
               attachments.busy ||
               !!attachments.failures.length ||

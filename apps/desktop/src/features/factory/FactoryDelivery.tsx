@@ -200,11 +200,15 @@ function DeliveryReview({ detail }: { detail: TaskDetail }) {
     <section className="live-delivery-review" aria-label="本轮验收">
       <strong>
         第 {current.round} 轮
-        {current.decision === "accept"
-          ? "已由人工验收通过"
-          : current.decision
-            ? "人工决定 · " + stateName(current.decision)
-            : "尚无人工决定"}
+        {detail.task.execution_mode === "fully_autonomous"
+          ? current.decision === "accept" || detail.task.state === "accepted"
+            ? "已由中台自动验收通过"
+            : "由中台自动核验"
+          : current.decision === "accept"
+            ? "已由人工验收通过"
+            : current.decision
+              ? "人工决定 · " + stateName(current.decision)
+              : "尚无人工决定"}
       </strong>
       <span>自动核验 · {assessment || "尚无逐项结果"}</span>
     </section>

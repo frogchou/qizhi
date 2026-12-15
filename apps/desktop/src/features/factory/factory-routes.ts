@@ -11,11 +11,14 @@ export const factoryCollections = [
 ] as const;
 type Collection = (typeof factoryCollections)[number];
 type Assembly = "/v1/factory/assemblies";
+export const scheduleRoot = "/v1/schedules";
 export const transactionRoot = "/v1/transactions";
 export type TransactionPath = `${typeof transactionRoot}/${string}`;
 type Resources = "/v1/factory/assembly-resources";
 export type FactoryReadPath =
   | "/v1/session"
+  | typeof scheduleRoot
+  | `${typeof scheduleRoot}/${string}/runs${"" | `?before=${string}`}`
   | typeof transactionRoot
   | TransactionPath
   | Assembly
@@ -31,6 +34,8 @@ export type FactoryReadPath =
   | "/v1/agents"
   | `/v1/tasks/${string}`;
 export type FactoryWritePath =
+  | typeof scheduleRoot
+  | `${typeof scheduleRoot}/${string}`
   | "/v1/knowledge/knowledge_datasets_list"
   | typeof transactionRoot
   | `${TransactionPath}/${"tasks" | "materials" | "decisions"}`
@@ -121,6 +126,19 @@ export function validFactoryRoute(
       length === 2 &&
       a === "knowledge_datasets_list"
     );
+  if (group === "schedules") {
+    if (length === 1)
+      return mark < 0 && (method === "GET" || method === "POST");
+    if (!safeFactoryId(a)) return false;
+    if (length === 2) return mark < 0 && method === "POST";
+    if (length !== 3 || b !== "runs" || method !== "GET") return false;
+    if (mark < 0) return true;
+    const cursor = path.slice(mark + 1).replace(/%3a/gi, ":");
+    return (
+      /^before=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z$/.test(cursor) &&
+      Number.isFinite(Date.parse(cursor.slice(7)))
+    );
+  }
   if (group === "transactions") {
     if (mark >= 0) return false;
     if (length === 1) return method === "GET" || method === "POST";

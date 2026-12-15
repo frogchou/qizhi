@@ -3,6 +3,7 @@ import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { render } from "../../test/render";
 import { factoryApi } from "./factory-client";
 import { TransactionDetail, TransactionList } from "./FactoryTransactions";
+import { FactorySession } from "./FactorySession";
 import { RequirementForm } from "./FactoryForms";
 
 const transaction = {
@@ -161,6 +162,89 @@ it.each([
   },
 );
 
+it.each([
+  ["事务", transaction, "/v1/transactions/project/tasks"],
+  ["独立", undefined, "/v1/tasks"],
+] as const)(
+  "only submits fully autonomous %s orders by explicit choice",
+  async (_, project, route) => {
+    vi.spyOn(factoryApi, "get").mockResolvedValue({
+      role: "user",
+      supportsFullyAutonomous: true,
+    });
+    const post = vi
+      .spyOn(factoryApi, "post")
+      .mockResolvedValue({ taskId: "t2" });
+    render(
+      <FactorySession onSettings={vi.fn()}>
+        {() => (
+          <RequirementForm
+            transaction={project}
+            stale={false}
+            onCreated={vi.fn()}
+            onClose={vi.fn()}
+            refresh={vi.fn()}
+          />
+        )}
+      </FactorySession>,
+    );
+    expect(
+      await screen.findByRole("radio", { name: "人工验收" }),
+    ).toBeChecked();
+    fireEvent.click(screen.getByRole("radio", { name: "完全自主" }));
+    fireEvent.change(screen.getByLabelText("需求内容"), {
+      target: { value: "生成简报" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "提交并跟随" }));
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        route,
+        {
+          goal: "生成简报",
+          sourceSystem: "qizhi_desktop",
+          acceptanceMode: "platform_auto",
+          executionMode: "fully_autonomous",
+        },
+        project ? { idempotencyKey: expect.any(String) } : undefined,
+      ),
+    );
+  },
+);
+
+it("keeps the original two modes on a server without autonomy support", async () => {
+  vi.spyOn(factoryApi, "get").mockResolvedValue({ role: "admin" });
+  const post = vi.spyOn(factoryApi, "post").mockResolvedValue({ taskId: "t2" });
+  render(
+    <FactorySession onSettings={vi.fn()}>
+      {() => (
+        <RequirementForm
+          stale={false}
+          onCreated={vi.fn()}
+          onClose={vi.fn()}
+          refresh={vi.fn()}
+        />
+      )}
+    </FactorySession>,
+  );
+  expect(await screen.findByRole("radio", { name: "完全自主" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("radio", { name: "平台自动验收" }));
+  fireEvent.change(screen.getByLabelText("需求内容"), {
+    target: { value: "生成简报" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "提交并跟随" }));
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      "/v1/tasks",
+      {
+        goal: "生成简报",
+        sourceSystem: "qizhi_desktop",
+        acceptanceMode: "platform_auto",
+      },
+      undefined,
+    ),
+  );
+});
+
 it("creates the supplied brief and name with platform directories when AI is unavailable", async () => {
   vi.spyOn(factoryApi, "get").mockResolvedValue([]);
   const post = vi.spyOn(factoryApi, "post").mockResolvedValue(transaction);
@@ -311,7 +395,7 @@ it("reuses the key on a lost submission response and changes it when the order c
     expect(post).toHaveBeenCalledTimes(2);
     expect(button).toBeEnabled();
   });
-  fireEvent.click(screen.getByLabelText("由我确认最终交付"));
+  fireEvent.click(screen.getByRole("radio", { name: "平台自动验收" }));
   fireEvent.click(button);
   await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
   const keys = post.mock.calls.map((call) => call[2]?.idempotencyKey);
@@ -350,6 +434,31 @@ const props = {
   onTask: vi.fn(),
 };
 const button = (name: string) => screen.getByRole("button", { name });
+
+it.each([
+  ["awaiting_user_input", "中台自动处理中"],
+  ["awaiting_review", "中台验收中"],
+])(
+  "labels autonomous %s in transaction tasks and memory",
+  async (state, label) => {
+    vi.spyOn(factoryApi, "get").mockResolvedValue({
+      ...activeTeam,
+      tasks: [
+        {
+          ...activeTeam.tasks[0],
+          state,
+          executionMode: "fully_autonomous",
+          requester: self,
+          mine: true,
+        },
+      ],
+    });
+    render(<TransactionDetail {...props} />);
+    expect(await screen.findByText("完全自主 · " + label)).toBeVisible();
+    fireEvent.click(button("记忆与成果"));
+    expect(button("查看工单交付 · 完全自主 · " + label)).toBeEnabled();
+  },
+);
 
 it("lets members download another person's inputs and outputs without showing their private execution controls", async () => {
   const read = vi.spyOn(factoryApi, "get").mockImplementation(async (path) =>

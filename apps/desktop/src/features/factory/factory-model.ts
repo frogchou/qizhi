@@ -60,6 +60,7 @@ export type Task = {
   goal: string;
   state: string;
   sourceSystem: string;
+  executionMode?: string;
   acceptanceMode: string;
   planVersion: number | null;
   revisionNumber?: number;
@@ -120,6 +121,7 @@ export type Quality = {
   reviewId: string | null;
   round: number | null;
   decision: string | null;
+  executionMode?: string;
   acceptanceMode: string;
   acceptedBy: string | null;
   verdict: string;
@@ -324,6 +326,8 @@ export type TaskDetail = {
     state: string;
     source_system?: string;
     acceptance_mode: string;
+    execution_mode?: string;
+    autonomy_failure_message?: string | null;
     created_at: string;
     updated_at: string;
     current_plan_version?: number;
@@ -516,6 +520,8 @@ const states: Record<string, string> = {
   unknown: "来源未记录",
   human_review: "人工验收",
   platform_auto: "平台自动验收",
+  fully_autonomous: "完全自主",
+  scheduled: "定时任务",
   human: "人工通过",
   automatic: "自动通过",
   automatic_passed: "自动通过",
@@ -550,7 +556,11 @@ const states: Record<string, string> = {
 };
 export const stateName = (value?: string | null) =>
   value ? (states[value] ?? value) : "未记录";
-export function taskStateName(state: string, revision = 0) {
+export function taskStateName(state: string, revision = 0, mode?: string) {
+  if (mode === "fully_autonomous") {
+    if (state === "awaiting_review") return "中台验收中";
+    if (state === "awaiting_user_input") return "中台自动处理中";
+  }
   return state === "planning_failed" &&
     Number.isSafeInteger(revision) &&
     revision > 0

@@ -195,6 +195,32 @@ fn sibling_deep_groups_share_one_context_parent() {
 }
 
 #[test]
+fn independently_configured_nested_roots_are_not_hidden_by_an_outer_group() {
+    let mut files = (1..=5)
+        .map(|id| file(id, &format!(r"D:\Work\Team\file-{id}.md"), id))
+        .collect::<Vec<_>>();
+    files.push(file(6, r"D:\Work\Team\Independent\Other.md", 6));
+    let tree = build(
+        files,
+        &[r"D:\Work", r"D:\Work\Team\Independent"],
+        5,
+        WorkspaceCategory::All,
+        "",
+    );
+    let page = tree.page(None, 0, 200, WorkspaceSort::NameAsc);
+    assert_eq!(page.total_file_count, 6);
+    assert_eq!(
+        page.entries
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Team", "Other.md"]
+    );
+    let expanded = tree.page(Some(&page.entries[0].id), 0, 200, WorkspaceSort::NameAsc);
+    assert_eq!(expanded.entries.len(), 5);
+}
+
+#[test]
 fn longest_matching_root_owns_each_file_once() {
     let files = (1..=5)
         .map(|id| file(id, &format!(r"C:\Users\u\Desktop\Project\file-{id}.md"), id))

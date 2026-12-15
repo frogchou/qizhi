@@ -76,6 +76,21 @@ pub(super) fn validate(method: &str, path: &str) -> Result<(), String> {
         ("GET", ["", "v1", "session"], None)
         | ("POST", ["", "v1", "knowledge", "knowledge_datasets_list"], None) => true,
         ("GET" | "POST", ["", "v1", "factory", "knowledge-systems"], None) => true,
+        ("GET" | "POST", ["", "v1", "schedules"], None) => true,
+        ("POST", ["", "v1", "schedules", id], None) => valid_id(id),
+        ("GET", ["", "v1", "schedules", id, "runs"], cursor) => {
+            valid_id(id)
+                && cursor.is_none_or(|raw| {
+                    let Some(value) = raw.strip_prefix("before=") else {
+                        return false;
+                    };
+                    if value.len() > 40 || value.contains('&') {
+                        return false;
+                    }
+                    let decoded = value.replace("%3A", ":").replace("%3a", ":");
+                    decoded.ends_with('Z') && chrono::DateTime::parse_from_rfc3339(&decoded).is_ok()
+                })
+        }
         ("GET" | "POST", ["", "v1", "transactions"], None) => true,
         ("GET", ["", "v1", "transactions", "people"], None) => true,
         ("GET" | "PATCH", ["", "v1", "transactions", id], None)
@@ -312,6 +327,40 @@ pub(super) fn transaction_result(id: &str, memory_id: &str, index: u32) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn schedules_restrict_methods_ids_and_run_cursors() {
+        for (method, path) in [
+            ("GET", "/v1/schedules"),
+            ("POST", "/v1/schedules"),
+            ("POST", "/v1/schedules/abc-1"),
+            ("GET", "/v1/schedules/abc-1/runs"),
+            (
+                "GET",
+                "/v1/schedules/abc-1/runs?before=2026-12-14T02%3A00%3A00.000Z",
+            ),
+        ] {
+            assert!(validate(method, path).is_ok(), "{method} {path}");
+        }
+        for (method, path) in [
+            ("DELETE", "/v1/schedules/abc"),
+            ("GET", "/v1/schedules?ownerId=other"),
+            ("POST", "/v1/schedules/../runs"),
+            ("GET", "/v1/schedules/../runs"),
+            ("POST", "/v1/schedules/a/runs"),
+            ("GET", "/v1/schedules/a/runs?before=bad"),
+            (
+                "GET",
+                "/v1/schedules/a/runs?before=2026-12-14T02%3A00%3A00.000Z&limit=50",
+            ),
+            (
+                "GET",
+                "/v1/schedules/a/runs?before=2026-12-14T02%3A00%3A00.000Z&before=2026-12-14T02%3A00%3A00.000Z",
+            ),
+        ] {
+            assert!(validate(method, path).is_err(), "{method} {path}");
+        }
+    }
 
     #[test]
     fn allows_only_expected_routes_and_query_parameters() {

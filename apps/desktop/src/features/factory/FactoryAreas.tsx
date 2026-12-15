@@ -127,6 +127,7 @@ export function TaskList({
                 onClick={() => onTask(t.taskId, t.goal)}
                 meta={[
                   stateName(t.sourceSystem),
+                  t.executionMode === "fully_autonomous" ? "完全自主" : null,
                   t.planVersion
                     ? (t.state === "planning_failed"
                         ? "已保存的计划 v"
@@ -141,7 +142,11 @@ export function TaskList({
               >
                 <Badge
                   value={t.state}
-                  label={taskStateName(t.state, t.revisionNumber)}
+                  label={taskStateName(
+                    t.state,
+                    t.revisionNumber,
+                    t.executionMode,
+                  )}
                 />
               </EntryButton>
             ))}
@@ -758,9 +763,15 @@ export function QualityDesk({
               <EntryButton
                 key={q.id}
                 title={q.goal}
-                badge={q.status}
+                badge={
+                  q.executionMode === "fully_autonomous" &&
+                  q.status === "pending_review"
+                    ? "checking"
+                    : q.status
+                }
                 onClick={() => onTask(q.taskId, q.goal, "quality")}
                 meta={[
+                  q.executionMode === "fully_autonomous" ? "完全自主" : null,
                   q.acceptedBy
                     ? stateName(q.acceptedBy)
                     : stateName(q.acceptanceMode),

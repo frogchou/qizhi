@@ -28,6 +28,7 @@ export type TransactionTask = {
   id: string;
   goal: string;
   state: string;
+  executionMode?: string;
   createdAt: string;
   mine?: boolean;
   requester?: Person;

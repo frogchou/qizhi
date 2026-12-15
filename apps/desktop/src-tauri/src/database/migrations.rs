@@ -75,6 +75,10 @@ pub fn apply(connection: &Connection) -> Result<()> {
             include_str!("../../migrations/0018_assembly_connection.sql"),
         ),
         (19, include_str!("../../migrations/0019_jev_enabled.sql")),
+        (
+            20,
+            include_str!("../../migrations/0020_workspace_activity.sql"),
+        ),
     ] {
         let applied = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = ?1)",

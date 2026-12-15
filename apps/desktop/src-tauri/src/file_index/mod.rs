@@ -9,6 +9,8 @@ use crate::{
 
 #[cfg(target_os = "macos")]
 pub mod macos;
+#[cfg(windows)]
+pub(crate) mod recovery;
 #[cfg(not(any(windows, target_os = "macos")))]
 mod unavailable;
 #[cfg(any(windows, test))]
@@ -27,6 +29,7 @@ pub enum IndexPeriod {
     Recent,
 }
 
+#[derive(Clone, Copy)]
 pub struct IndexRefresh<'a> {
     pub period: IndexPeriod,
     pub range: LocalDayRange,

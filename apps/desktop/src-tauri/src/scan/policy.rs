@@ -16,6 +16,9 @@ pub(crate) enum MacPathAccess {
 }
 
 pub struct ScanPolicy {
+    windows_roots: Vec<String>,
+    windows_exclusions: Vec<String>,
+    #[cfg(target_os = "macos")]
     exclusions: Vec<PathBuf>,
     #[cfg(target_os = "macos")]
     locked_exclusions: Vec<PathBuf>,
@@ -41,6 +44,15 @@ impl ScanPolicy {
             excluded_directories: excluded_directory_identities(&locked_exclusions, &exclusions),
             #[cfg(target_os = "macos")]
             locked_exclusions,
+            windows_roots: allowed_roots
+                .iter()
+                .map(|root| comparable_path(&root.0))
+                .collect(),
+            windows_exclusions: exclusions
+                .iter()
+                .map(|path| comparable_path(path))
+                .collect(),
+            #[cfg(target_os = "macos")]
             exclusions,
             allowed_roots,
             requires_allowed_root: true,
@@ -174,15 +186,13 @@ impl ScanPolicy {
     }
 
     pub(crate) fn is_windows_cached_path_allowed(&self, path: &Path) -> bool {
-        if self.is_windows_denied(path) {
-            return false;
-        }
         let value = comparable_path(path);
-        !self.requires_allowed_root
-            || self
-                .allowed_roots
-                .iter()
-                .any(|root| is_path_prefix(&value, &comparable_path(&root.0)))
+        !self.is_windows_denied(&value)
+            && (!self.requires_allowed_root
+                || self
+                    .windows_roots
+                    .iter()
+                    .any(|root| is_path_prefix(&value, root)))
     }
 
     #[cfg(target_os = "macos")]
@@ -199,11 +209,10 @@ impl ScanPolicy {
 
     #[cfg(not(target_os = "macos"))]
     fn is_denied(&self, path: &Path) -> bool {
-        self.is_windows_denied(path)
+        self.is_windows_denied(&comparable_path(path))
     }
 
-    fn is_windows_denied(&self, path: &Path) -> bool {
-        let value = comparable_path(path);
+    fn is_windows_denied(&self, value: &str) -> bool {
         value.starts_with(r"\\")
             || [
                 r"c:\windows",
@@ -212,12 +221,12 @@ impl ScanPolicy {
                 r"c:\$recycle.bin",
             ]
             .iter()
-            .any(|prefix| is_path_prefix(&value, prefix))
+            .any(|prefix| is_path_prefix(value, prefix))
             || value.contains(r"\appdata\")
             || self
-                .exclusions
+                .windows_exclusions
                 .iter()
-                .any(|excluded| is_path_prefix(&value, &comparable_path(excluded)))
+                .any(|excluded| is_path_prefix(value, excluded))
     }
 
     #[cfg(target_os = "macos")]
