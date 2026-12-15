@@ -295,15 +295,20 @@ test("Windows 的过去从空缓存恢复文件，切回今日不混入昨天的
     if (["error", "warning"].includes(m.type())) errors.push(m.text());
   });
   await page.setViewportSize({ width: 1280, height: 820 });
-  await page.goto("/");
-  await expect(page).toHaveTitle("栖知");
-  await expect(page).toHaveURL(/127\.0\.0\.1:\d+\/$/);
-  await page.evaluate(() =>
+  // This scenario exercises the Windows NTFS bridge on both CI hosts.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", {
+      configurable: true,
+      value: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+    });
     Object.defineProperty(window, "isTauri", {
       configurable: true,
       value: true,
-    }),
-  );
+    });
+  });
+  await page.goto("/");
+  await expect(page).toHaveTitle("栖知");
+  await expect(page).toHaveURL(/127\.0\.0\.1:\d+\/$/);
   await page.getByRole("button", { name: "今日", exact: true }).click();
   await expect(page.getByText("周报-01.docx", { exact: true })).toBeVisible();
   await page.getByRole("tab", { name: "过去" }).click();
