@@ -78,9 +78,9 @@ fn extract_document(
                 let mut bytes = Vec::new();
                 file.read_to_end(&mut bytes)
                     .map_err(|_| ExtractionError::Unreadable)?;
-                pdf_extract::extract_text_from_mem(&bytes)
+                crate::pdf::text_from_bytes(&bytes)
             }
-            None => pdf_extract::extract_text(path),
+            None => crate::pdf::text_from_path(path),
         }
         .map_err(|_| ExtractionError::InvalidFormat)?,
         "docx" => extract_ooxml(

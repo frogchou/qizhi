@@ -11,7 +11,7 @@
 | 用 Skill 和样例制作智能体 | 独立装配服务地址及专用密钥 | [智能体装配](#智能体装配) |
 | 使用主分支最新功能、自己打包 | Node.js、pnpm、Rust 和系统构建工具 | [从源码运行和打包](#从源码运行和打包) |
 
-**版本选择**　[0.1.46](docs/releases/v0.1.46.md) 在工单详情中显示验收提醒，并移除了授权知识库 ID 列表。请在 [Releases](https://github.com/frogchou/qizhi/releases) 查看各版安装包和更新说明。自行构建时，源码版本号见 [Tauri 配置](apps/desktop/src-tauri/tauri.conf.json)。
+**版本选择**　[0.1.47](docs/releases/v0.1.47.md) 修复打开「今日」时部分 PDF 引发的闪退，在工单详情中显示验收提醒，并移除了授权知识库 ID 列表。请在 [Releases](https://github.com/frogchou/qizhi/releases) 查看各版安装包和更新说明。自行构建时，源码版本号见 [Tauri 配置](apps/desktop/src-tauri/tauri.conf.json)。
 
 ## 安装与首次使用
 

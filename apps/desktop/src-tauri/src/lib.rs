@@ -12,6 +12,7 @@ pub mod knowledge_selection;
 pub mod network;
 pub mod ntfs;
 pub mod openai;
+mod pdf;
 pub mod ragflow;
 pub mod scan;
 pub mod system;

@@ -40,8 +40,7 @@ pub fn extract_summary_text_from_bytes(bytes: &[u8], extension: &str) -> Result<
             if bytes.len() > MAX_PDF_INPUT_BYTES {
                 return Err("PDF 过大，无法进行安全的本地回退。".to_owned());
             }
-            pdf_extract::extract_text_from_mem(bytes)
-                .map_err(|_| "无法解析 PDF 文本。".to_owned())?
+            crate::pdf::text_from_bytes(bytes).map_err(|_| "无法解析 PDF 文本。".to_owned())?
         }
         "docx" => extract_zip(bytes, &["word/document.xml", "word/footnotes.xml"], &[])?,
         "pptx" => extract_zip(bytes, &[], &["ppt/slides/slide"])?,

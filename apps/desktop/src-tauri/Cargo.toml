@@ -1,6 +1,6 @@
 [package]
 name = "qizhi_desktop"
-version = "0.1.46"
+version = "0.1.47"
 description = "Qizhi local-first work knowledge desktop app"
 authors = ["Qizhi contributors"]
 edition = "2024"
@@ -56,5 +56,6 @@ unicase = "2.10"
 codegen-units = 1
 lto = true
 opt-level = 3
-panic = "abort"
+# PDF extraction catches parser panics so one bad font cannot close the desktop.
+panic = "unwind"
 strip = true
