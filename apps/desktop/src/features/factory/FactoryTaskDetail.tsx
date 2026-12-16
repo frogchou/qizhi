@@ -815,6 +815,14 @@ export function FactoryTaskDetail({
     detail.nodes.some((node) => node.agent_id === "mg-assembly-trial");
   const channel = isChannelOrder(detail);
   const autonomous = task.execution_mode === "fully_autonomous";
+  const warning =
+    task.state === "accepted"
+      ? detail.acceptanceRounds
+          .filter(
+            (r) => (r.revision_number ?? 0) === (task.revision_number ?? 0),
+          )
+          .sort((a, b) => b.round - a.round)[0]?.assessment.warning
+      : undefined;
   const sharedFiles = Boolean(task.transaction_id && !channel && !isTrial);
   const kind =
     detail.workOrderKind ??
@@ -828,11 +836,15 @@ export function FactoryTaskDetail({
       <span className="live-task-status">
         <Badge
           value={task.state}
-          label={taskStateName(
-            task.state,
-            task.revision_number,
-            task.execution_mode,
-          )}
+          label={
+            warning
+              ? "通过但有提醒"
+              : taskStateName(
+                  task.state,
+                  task.revision_number,
+                  task.execution_mode,
+                )
+          }
         />
         <ContextHelp id="task" />
       </span>
@@ -841,6 +853,7 @@ export function FactoryTaskDetail({
           ["工单号", task.id],
           ["执行模式", autonomous ? "完全自主" : null],
           ["结束原因", autonomous ? task.autonomy_failure_message : null],
+          ["验收提醒", warning],
           [
             "工单类型",
             {
@@ -872,11 +885,6 @@ export function FactoryTaskDetail({
           ["需求来源", stateName(task.source_system ?? "unknown")],
           ["提交时间", when(task.created_at)],
           ["更新时间", when(task.updated_at)],
-          [
-            "授权知识库",
-            task.authorized_dataset_ids?.join("、") ||
-              (task.authorized_dataset_ids ? "不用知识库" : undefined),
-          ],
           ["授权业务能力", task.authorized_capabilities?.join("、")],
           ["授权工具", task.authorized_mcp_tools?.join("、")],
         ]}

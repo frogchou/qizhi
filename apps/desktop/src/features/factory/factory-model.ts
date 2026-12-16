@@ -282,6 +282,7 @@ export type Round = {
   criteria: { id: string; requirement: string }[];
   assessment: {
     review?: boolean;
+    warning?: string;
     deliveries?: { node: string; answer: string; files?: string[] }[];
     error?: string;
     items?: {

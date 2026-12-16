@@ -109,6 +109,26 @@ afterEach(() => {
 });
 
 describe("factory delivery", () => {
+  it("omits knowledge base IDs from the task summary", () => {
+    const value = detail();
+    value.task.authorized_dataset_ids = ["dataset-one", "dataset-two"];
+    show(value, "quality");
+    expect(screen.getByText("更新时间")).toBeVisible();
+    expect(screen.queryByText("授权知识库")).toBeNull();
+    expect(screen.queryByText(/dataset-one|dataset-two/)).toBeNull();
+  });
+  it("shows only the accepted revision's warning", () => {
+    const value = detail();
+    value.task.execution_mode = "fully_autonomous";
+    value.acceptanceRounds = [
+      { ...round("old", 0, 1, ""), assessment: { warning: "旧提醒" } },
+      { ...round("new", 1, 2, ""), assessment: { warning: "缺少独立回执" } },
+    ];
+    show(value);
+    expect(screen.getByText("通过但有提醒")).toBeVisible();
+    expect(screen.getByText("缺少独立回执")).toBeVisible();
+    expect(screen.queryByText("旧提醒")).toBeNull();
+  });
   it.each(["awaiting_user_input", "awaiting_review"])(
     "lets the platform handle %s for a fully autonomous order",
     (state) => {

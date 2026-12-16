@@ -11,7 +11,7 @@ Qizhi is a local-first workspace for Windows and macOS. Find the documents you c
 | [Build an agent](#agent-assembly) | A separate assembly server and its desktop key |
 | [Run the latest source](#build-from-source) | Node.js, pnpm, Rust and platform build tools |
 
-[Version 0.1.44](docs/releases/v0.1.44.md) adds scheduled orders to the live factory, restores missing activity in Recent and speeds up the Windows workspace. See [Releases](https://github.com/frogchou/qizhi/releases) for installers and release notes. Check the [Tauri configuration](apps/desktop/src-tauri/tauri.conf.json) for the version in your source checkout.
+[Version 0.1.46](docs/releases/v0.1.46.md) shows acceptance warnings in order details and removes the list of knowledge base IDs from the order summary. See [Releases](https://github.com/frogchou/qizhi/releases) for installers and release notes. Check the [Tauri configuration](apps/desktop/src-tauri/tauri.conf.json) for the version in your source checkout.
 
 ## Install and try it
 
