@@ -50,7 +50,7 @@ export function CodexContextPanel({
           </button>
         </div>
         <p className="codex-context-note">
-          Codex 可读取这些资料的安全快照，不会修改原文件。
+          栖知会复制资料快照。文件访问和修改权限由本机 Codex 管理。
         </p>
         <div className="codex-context-list">
           {materials.length ? (

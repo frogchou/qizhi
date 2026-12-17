@@ -530,7 +530,11 @@ pub struct CodexTurnResult {
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum CodexTurnEvent {
     Started {
         project_id: String,

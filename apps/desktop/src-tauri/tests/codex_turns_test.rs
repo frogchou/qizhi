@@ -285,14 +285,21 @@ fn streams_only_safe_reasoning_summary_and_persists_the_completed_answer_and_art
         .iter()
         .find(|(method, _)| method == "turn/start")
         .expect("turn/start request");
-    assert_eq!(turn_start.1["permissions"], "qizhi-project");
-    assert!(
-        turn_start.1["runtimeWorkspaceRoots"][0]
-            .as_str()
-            .unwrap()
-            .ends_with(&project.id)
-    );
-    assert!(turn_start.1.get("sandboxPolicy").is_none());
+    for field in [
+        "permissions",
+        "permissionProfile",
+        "runtimeWorkspaceRoots",
+        "sandbox",
+        "sandboxPolicy",
+        "approvalPolicy",
+        "approvalsReviewer",
+    ] {
+        assert!(
+            turn_start.1.get(field).is_none(),
+            "turn/start overrides {field}"
+        );
+    }
+    assert!(turn_start.1["cwd"].as_str().unwrap().ends_with("workspace"));
     let sent_prompt = turn_start.1["input"][0]["text"].as_str().unwrap();
     assert!(sent_prompt.contains("../materials/local/brief.md.derived.md"));
     assert!(sent_prompt.contains("生成结果"));
@@ -507,7 +514,7 @@ fn approval_responses_can_be_retried_and_reused_request_ids_do_not_get_stuck() {
     );
     let runtime = CodexRuntime::with_client(database, files, client.clone());
     let (event_sender, event_receiver) = mpsc::channel();
-    runtime
+    let turn = runtime
         .start_turn(
             StartCodexTurnInput {
                 project_id: project.id.clone(),
@@ -538,19 +545,29 @@ fn approval_responses_can_be_retried_and_reused_request_ids_do_not_get_stuck() {
             }
         }),
     );
-    loop {
-        if matches!(
-            event_receiver.recv_timeout(Duration::from_secs(2)).unwrap(),
-            CodexTurnEvent::ApprovalRequested { .. }
-        ) {
-            break;
+    let next_approval = || loop {
+        let event = event_receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+        let payload = serde_json::to_value(event).unwrap();
+        if payload["type"] == "approvalRequested" {
+            break payload;
         }
-    }
+    };
+    let approval = next_approval();
+    assert_eq!(approval["requestId"], "7");
+    assert_eq!(approval["localTurnId"], turn.local_turn_id);
+    assert_eq!(approval["targetSummary"], "生成文件");
+    assert_eq!(approval["itemId"], "permission-1");
+    assert_eq!(approval["actionType"], "permissions");
+    let request_id = approval["requestId"].as_str().unwrap();
 
     client.fail_next_server_response();
-    assert!(runtime.resolve_approval("7".to_owned(), "accept").is_err());
+    assert!(
+        runtime
+            .resolve_approval(request_id.to_owned(), "accept")
+            .is_err()
+    );
     runtime
-        .resolve_approval("7".to_owned(), "accept")
+        .resolve_approval(request_id.to_owned(), "accept")
         .expect("a transient transport failure must leave the approval retryable");
     assert_eq!(
         client.server_responses.lock().unwrap()[0],
@@ -576,16 +593,12 @@ fn approval_responses_can_be_retried_and_reused_request_ids_do_not_get_stuck() {
             "command": "echo done"
         }),
     );
-    loop {
-        if matches!(
-            event_receiver.recv_timeout(Duration::from_secs(2)).unwrap(),
-            CodexTurnEvent::ApprovalRequested { item_id, .. } if item_id == "command-2"
-        ) {
-            break;
-        }
-    }
+    let command = next_approval();
+    assert_eq!(command["itemId"], "command-2");
+    assert_eq!(command["targetSummary"], "echo done");
+    assert_eq!(command["localTurnId"], approval["localTurnId"]);
     runtime
-        .resolve_approval("7".to_owned(), "decline")
+        .resolve_approval(command["requestId"].as_str().unwrap().to_owned(), "decline")
         .expect("a request id reused by Codex must identify the new pending approval");
     assert_eq!(
         client.server_responses.lock().unwrap()[1],

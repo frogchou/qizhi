@@ -14,7 +14,6 @@ use thiserror::Error;
 use crate::codex::protocol::{JsonLineFramer, JsonRpcEnvelope};
 
 const MAX_JSON_LINE_BYTES: usize = 8 * 1024 * 1024;
-const QIZHI_PERMISSION_PROFILE: &str = r#"permissions={"qizhi-project"={description="Qizhi project workspace",filesystem={":root"="deny",":minimal"="read",":workspace_roots"={"."="deny","materials"="read","workspace"="write","previews"="deny"}},network={enabled=true}}}"#;
 
 #[derive(Clone, Debug, Error)]
 pub enum CodexRuntimeError {
@@ -145,14 +144,8 @@ impl AppServerProcess {
     pub(crate) fn spawn_configured(selected: Option<&str>) -> Result<Self, CodexRuntimeError> {
         let (program, mut arguments) =
             configured_invocation(selected).ok_or(CodexRuntimeError::NotInstalled)?;
-        arguments.extend([
-            "-c".to_owned(),
-            "default_permissions=\"qizhi-project\"".to_owned(),
-            "-c".to_owned(),
-            QIZHI_PERMISSION_PROFILE.to_owned(),
-            "app-server".to_owned(),
-            "--stdio".to_owned(),
-        ]);
+        // Let the installed Codex CLI resolve its own sandbox and approval settings.
+        arguments.extend(["app-server".to_owned(), "--stdio".to_owned()]);
         let borrowed = arguments.iter().map(String::as_str).collect::<Vec<_>>();
         Self::spawn_at(&program, &borrowed)
     }

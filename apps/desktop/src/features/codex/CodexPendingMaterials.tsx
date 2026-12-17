@@ -36,7 +36,7 @@ export function CodexPendingMaterials({
           </span>
         ))}
       </div>
-      <small>发送下一条任务时，Codex 会优先阅读这些安全快照</small>
+      <small>发送下一条任务时，Codex 会优先阅读这些资料快照</small>
     </div>
   );
 }

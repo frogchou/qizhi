@@ -881,7 +881,7 @@ export function CodexPage({
               <h2 id="codex-large-material-title">确认复制到项目</h2>
               <span>
                 选择中包含超过 50 MB
-                的文件。栖知会复制安全快照，可能占用较多磁盘空间。
+                的文件。栖知会复制资料快照，可能占用较多磁盘空间。
               </span>
             </div>
             <div className="codex-dialog-actions">

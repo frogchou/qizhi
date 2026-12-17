@@ -549,7 +549,7 @@ describe("CodexPage", () => {
     expect(screen.getAllByText("正在整理资料。")).toHaveLength(1);
   });
 
-  it("reports approval failures and keeps the approval available for retry", async () => {
+  it("shows the approval target and keeps the same request available after a failed response", async () => {
     const client = commands();
     client.startCodexTurn = vi
       .fn()
@@ -577,7 +577,8 @@ describe("CodexPage", () => {
       });
     client.resolveCodexApproval = vi
       .fn()
-      .mockRejectedValueOnce(new Error("Codex 审批响应发送失败"));
+      .mockRejectedValueOnce(new Error("Codex 审批响应发送失败"))
+      .mockResolvedValueOnce(undefined);
     render(<CodexPage commands={client} />);
 
     const composer = await screen.findByPlaceholderText(/Enter 发送/);
@@ -586,12 +587,25 @@ describe("CodexPage", () => {
       expect(screen.getByRole("button", { name: "发送任务" })).toBeEnabled(),
     );
     fireEvent.keyDown(composer, { key: "Enter", shiftKey: false });
-    fireEvent.click(await screen.findByRole("button", { name: "允许一次" }));
+    expect(await screen.findByText("创建报告文件")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "允许一次" }));
+    expect(client.resolveCodexApproval).toHaveBeenCalledWith(
+      "approval-7",
+      "accept",
+    );
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Codex 审批响应发送失败",
     );
     expect(screen.getByRole("button", { name: "允许一次" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "拒绝" }));
+    expect(client.resolveCodexApproval).toHaveBeenLastCalledWith(
+      "approval-7",
+      "decline",
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("创建报告文件")).not.toBeInTheDocument(),
+    );
   });
 
   it("grows the task composer through five lines and scrolls additional lines", async () => {

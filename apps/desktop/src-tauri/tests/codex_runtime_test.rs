@@ -79,7 +79,7 @@ fn initializes_once_and_reports_the_reused_local_account_and_sandbox() {
     assert_eq!(status.account, "ready");
     #[cfg(target_os = "macos")]
     {
-        assert_eq!(status.sandbox, "project_scope");
+        assert_eq!(status.sandbox, "codex_default");
         assert!(
             !client
                 .calls()
@@ -140,8 +140,6 @@ fn starts_and_resumes_a_thread_in_the_project_workspace_with_material_guidance()
         .iter()
         .find(|(method, _)| method == "thread/start")
         .unwrap();
-    assert_eq!(start.1["permissions"], "qizhi-project");
-    assert!(start.1.get("sandbox").is_none());
     assert!(start.1["cwd"].as_str().unwrap().ends_with("workspace"));
     assert!(
         start.1["developerInstructions"]
@@ -160,6 +158,25 @@ fn starts_and_resumes_a_thread_in_the_project_workspace_with_material_guidance()
         .find(|(method, _)| method == "thread/resume")
         .unwrap();
     assert_eq!(resume.1["threadId"], "thread-1");
+    assert_eq!(resume.1["cwd"], start.1["cwd"]);
+    for field in [
+        "permissions",
+        "permissionProfile",
+        "runtimeWorkspaceRoots",
+        "sandbox",
+        "sandboxPolicy",
+        "approvalPolicy",
+        "approvalsReviewer",
+    ] {
+        assert!(
+            start.1.get(field).is_none(),
+            "thread/start overrides {field}"
+        );
+        assert!(
+            resume.1.get(field).is_none(),
+            "thread/resume overrides {field}"
+        );
+    }
     let _ = std::fs::remove_dir_all(root);
 }
 

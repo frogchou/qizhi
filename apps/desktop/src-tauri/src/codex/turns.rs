@@ -119,11 +119,7 @@ impl CodexRuntime {
                 "input": [{"type":"text","text":codex_prompt,"textElements":[]}],
                 "cwd": workspace,
                 "model": input.model,
-                "effort": input.reasoning_effort,
-                "approvalPolicy": "on-request",
-                "approvalsReviewer": "user",
-                "permissions": "qizhi-project",
-                "runtimeWorkspaceRoots": [layout.root]
+                "effort": input.reasoning_effort
             }),
         ) {
             Ok(response) => response,
@@ -302,7 +298,7 @@ impl CodexRuntime {
         paths.sort();
         paths.dedup();
         let mut guidance =
-            String::from("<qizhi_handoff>\n本轮重点资料（均为当前项目内的只读快照）：\n");
+            String::from("<qizhi_handoff>\n本轮重点资料（当前项目中的资料快照）：\n");
         for path in paths {
             let line = format!("- {path}\n");
             if guidance.len() + line.len() > 31_000 {

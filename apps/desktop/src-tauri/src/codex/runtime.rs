@@ -211,7 +211,7 @@ impl CodexRuntime {
             .unwrap_or("unknown")
             .to_owned();
         #[cfg(target_os = "macos")]
-        let sandbox = "project_scope".to_owned();
+        let sandbox = "codex_default".to_owned();
         let executable = self.configured_executable()?;
         let status = CodexRuntimeStatus {
             installation: "ready".to_owned(),
@@ -380,12 +380,8 @@ impl CodexRuntime {
         let response = self.ensure_started()?.request("thread/start", json!({
             "cwd": workspace,
             "model": model,
-            "approvalPolicy": "on-request",
-            "approvalsReviewer": "user",
-            "permissions": "qizhi-project",
-            "runtimeWorkspaceRoots": [layout.root],
             "ephemeral": false,
-            "developerInstructions": format!("这是栖知项目“{}”。只把 {} 中的内容视为用户选定的参考资料；不要修改这些资料。所有新文件和修改必须保存在当前 workspace。保留用户本机 Codex 的网络、MCP、Skills、插件和连接器能力，并在需要时按原生机制请求审批。", project.name, materials),
+            "developerInstructions": format!("这是栖知项目“{}”。用户添加的资料快照位于 {}。默认在当前 workspace 中生成文件，方便栖知展示成果。", project.name, materials),
         }))?;
         let thread_id = response
             .pointer("/thread/id")
@@ -427,10 +423,6 @@ impl CodexRuntime {
             json!({
                 "threadId": thread_id,
                 "cwd": layout.workspace,
-                "approvalPolicy": "on-request",
-                "approvalsReviewer": "user",
-                "permissions": "qizhi-project",
-                "runtimeWorkspaceRoots": [layout.root],
                 "excludeTurns": true
             }),
         )?;

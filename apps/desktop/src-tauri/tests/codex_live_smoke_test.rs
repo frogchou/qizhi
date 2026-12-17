@@ -52,45 +52,12 @@ fn connects_to_the_local_codex_account_without_a_second_login() {
     let materials = project_root.join("materials");
     std::fs::create_dir_all(&workspace).unwrap();
     std::fs::create_dir_all(&materials).unwrap();
-    #[cfg(target_os = "macos")]
-    std::fs::write(materials.join("input.txt"), "QIZHI_SMOKE_MATERIAL_418").unwrap();
-    #[cfg(target_os = "macos")]
-    {
-        let outside = tempfile::NamedTempFile::new().unwrap();
-        std::fs::write(outside.path(), "outside fixture").unwrap();
-        let exec = |command: serde_json::Value| {
-            server.request("command/exec", json!({
-                "command": command, "cwd": project_root, "permissionProfile": "qizhi-project", "timeoutMs": 10000,
-            }), Duration::from_secs(15)).expect("run a fixture under the project permission profile")
-        };
-        let written = exec(json!([
-            "/bin/sh",
-            "-c",
-            "/bin/cat \"$1\" > \"$2\"",
-            "qizhi-smoke",
-            materials.join("input.txt"),
-            workspace.join("output.txt")
-        ]));
-        assert_eq!(
-            written["exitCode"], 0,
-            "could not write a generated fixture: {written}"
-        );
-        assert_ne!(exec(json!(["/bin/cat", outside.path()]))["exitCode"], 0);
-        assert_eq!(
-            std::fs::read_to_string(workspace.join("output.txt")).unwrap(),
-            "QIZHI_SMOKE_MATERIAL_418"
-        );
-    }
     let thread = server
         .request(
             "thread/start",
             json!({
                 "cwd": workspace,
                 "model": model,
-                "approvalPolicy": "on-request",
-                "approvalsReviewer": "user",
-                "permissions": "qizhi-project",
-                "runtimeWorkspaceRoots": [project_root],
                 "ephemeral": true,
                 "developerInstructions": "栖知连接测试，不执行任务。",
             }),
@@ -107,18 +74,6 @@ fn connects_to_the_local_codex_account_without_a_second_login() {
         .pointer("/thread/id")
         .and_then(serde_json::Value::as_str)
         .unwrap();
-    let profiles = server
-        .request(
-            "permissionProfile/list",
-            json!({"cwd": workspace, "limit": 20}),
-            Duration::from_secs(10),
-        )
-        .expect("permissionProfile/list");
-    assert!(profiles["data"].as_array().is_some_and(|items| {
-        items
-            .iter()
-            .any(|item| item["id"] == "qizhi-project" && item["allowed"] == true)
-    }));
     let notifications = server.subscribe();
     let turn = server
         .request(
@@ -127,10 +82,7 @@ fn connects_to_the_local_codex_account_without_a_second_login() {
                 "threadId": thread_id,
                 "input": [{"type":"text","text":"只回复：栖知连接正常。"}],
                 "cwd": workspace,
-                "model": model,
-                "approvalPolicy": "on-request",
-                "permissions": "qizhi-project",
-                "runtimeWorkspaceRoots": [project_root]
+                "model": model
             }),
             Duration::from_secs(20),
         )

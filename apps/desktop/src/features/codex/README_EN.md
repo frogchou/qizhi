@@ -11,4 +11,4 @@ This module provides a Codex-like project and conversation experience inside Qiz
 - `CodexArtifactUploadDialog.tsx`: upload generated artifacts to RAGFlow.
 - `CodexDestinationDialog.tsx`: choose a destination project/conversation and confirm snapshots.
 
-The backend manages project working directories. Network access, MCP, skills, and Codex plugins follow the user's local Codex configuration and are not disabled by the frontend.
+The backend manages project working directories. File access, approvals, network access, MCP, skills, and plugins follow the user's local Codex configuration.

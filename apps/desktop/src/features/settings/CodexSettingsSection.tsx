@@ -131,8 +131,8 @@ export function CodexSettingsSection({
             <strong>
               {status?.sandbox === "ready"
                 ? "可用"
-                : status?.sandbox === "project_scope"
-                  ? "使用项目权限"
+                : status?.sandbox === "codex_default"
+                  ? "沿用本机 Codex"
                   : (status?.sandbox ?? "检测中")}
             </strong>
           </span>
