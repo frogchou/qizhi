@@ -2,11 +2,12 @@
 
 [中文](README.md) | [English](README_EN.md) | [Feature modules](../README_EN.md)
 
-This module provides a Codex-like project and conversation experience inside Qizhi. It is available to users who already have the Codex CLI installed and authenticated locally; Qizhi reuses that local account state and does not require a separate sign-in.
+The Codex workspace appears in the sidebar when Qizhi finds the local Codex CLI. After installing it, switch back to Qizhi or select **设置 → Codex 工作 → 重新检测**. Sign in to Codex locally before running tasks. Qizhi reuses that session.
 
 - `CodexPage.tsx`: project, conversation, runtime state, and orchestration.
 - `CodexConversation.tsx`: messages, process events, approvals, and interruption.
-- `CodexContextPanel.tsx`: project materials, source status, and refresh.
+- `CodexReply.tsx` renders Markdown tables and file actions in streaming replies and saved conversations.
+- `CodexContextPanel.tsx` shows project materials, source status and generated files. It lets users open a file or reveal it in its folder.
 - `CodexPendingMaterials.tsx`: pending materials sent from Today or Knowledge.
 - `CodexArtifactUploadDialog.tsx`: upload generated artifacts to RAGFlow.
 - `CodexDestinationDialog.tsx`: choose a destination project/conversation and confirm snapshots.

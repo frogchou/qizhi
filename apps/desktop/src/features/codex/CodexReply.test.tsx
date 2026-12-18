@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { CodexReply, prepareReply } from "./CodexReply";
 import type { CodexArtifact } from "../../lib/tauri";
@@ -29,6 +29,53 @@ const files = {
   open: vi.fn(),
   reveal: vi.fn(),
 };
+
+it("renders separate GFM tables as streamed rows arrive and keeps Markdown for copying", () => {
+  const header = "## 一、文档与办公\n\n| Skill | 功能 |\n|---|---|";
+  const { rerender } = render(
+    <CodexReply text={header.slice(0, -5)} files={files} />,
+  );
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  const first =
+    header + "\n| `pdf` | **PDF 生成**、解析 |\n| `documents` | Word 文档 |";
+  rerender(<CodexReply text={first} files={files} />);
+  const office = within(screen.getByRole("table"));
+  expect(
+    office.getAllByRole("columnheader").map((cell) => cell.textContent),
+  ).toEqual(["Skill", "功能"]);
+  expect(office.getAllByRole("row")).toHaveLength(3);
+  expect(office.getByText("pdf").tagName).toBe("CODE");
+  expect(office.getByText("PDF 生成").tagName).toBe("STRONG");
+  const reply =
+    first + "\n\n## 二、视频\n\n工具 | 次数\n:--- | ---:\n合成 \\| 剪辑 | 42";
+  rerender(<CodexReply text={reply} files={files} />);
+  const tables = screen.getAllByRole("table");
+  expect(tables).toHaveLength(2);
+  expect(
+    within(tables[1]).getByRole("cell", { name: "合成 | 剪辑" }),
+  ).toBeVisible();
+  expect(within(tables[1]).getByRole("cell", { name: "42" })).toHaveStyle({
+    textAlign: "right",
+  });
+  expect(prepareReply(reply).copy).toBe(reply);
+});
+
+it("keeps file actions inside data cells and leaves fenced table examples alone", () => {
+  const table = "| 成果 | 状态 |\n|---|---|\n| " + citation + " | 完成 |";
+  const open = vi.fn(),
+    reveal = vi.fn();
+  const text = table + "\n\n~~~md\n" + table + "\n~~~";
+  const { container } = render(
+    <CodexReply text={text} files={{ ...files, open, reveal }} />,
+  );
+  const cell = within(screen.getByRole("cell", { name: /今天的工作/ }));
+  fireEvent.click(cell.getByRole("button", { name: "打开文件" }));
+  fireEvent.click(cell.getByRole("button", { name: "打开文件夹" }));
+  expect(open).toHaveBeenCalledWith(name);
+  expect(reveal).toHaveBeenCalledWith(name);
+  expect(screen.getAllByRole("table")).toHaveLength(1);
+  expect(container.querySelector("pre code")?.textContent).toContain(table);
+});
 
 it("renders a saved Windows citation as a file alongside the formatted answer", () => {
   const text = "**已扩充**产品介绍。\n\n" + citation;

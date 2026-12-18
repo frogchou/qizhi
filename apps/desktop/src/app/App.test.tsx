@@ -1,8 +1,21 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import App from "../App";
 import { unavailableCommands, type QizhiCommands } from "../lib/tauri";
+import { saveStudioSettings } from "../features/factory/studio-client";
+
+afterEach(() => vi.unstubAllGlobals());
+
+function mainMenu() {
+  return within(screen.getByRole("navigation", { name: "主导航" }));
+}
 
 describe("App", () => {
   it("renders the Qizhi product name", () => {
@@ -11,10 +24,79 @@ describe("App", () => {
     expect(screen.getByText("栖知")).toBeInTheDocument();
     expect(screen.getAllByRole("navigation")[0]).toHaveTextContent("今日");
     expect(screen.getAllByRole("navigation")[0]).toHaveTextContent("知识库");
-    expect(screen.getAllByRole("navigation")[0]).toHaveTextContent(
-      "Codex 工作",
-    );
+    expect(mainMenu().queryByRole("button", { name: "Codex 工作" })).toBeNull();
+    expect(mainMenu().queryByRole("button", { name: "智能体装配" })).toBeNull();
     expect(screen.getAllByRole("navigation")[0]).toHaveTextContent("设置");
+  });
+
+  it("follows the saved independent studio setting without hiding the factory", async () => {
+    const initial = {
+      mode: "live",
+      endpoint: "https://studio.example.test",
+      hasToken: true,
+    };
+    let settings = initial;
+    vi.stubGlobal("__TAURI_INTERNALS__", {
+      invoke: async (command: string, args?: { input: { mode: string } }) => {
+        if (command === "assembly_save_settings")
+          settings = { ...settings, mode: args!.input.mode };
+        if (
+          command === "assembly_get_settings" ||
+          command === "assembly_save_settings"
+        )
+          return settings;
+        return null;
+      },
+    });
+    render(<App />);
+    const menu = mainMenu();
+    expect(
+      await menu.findByRole("button", { name: "智能体装配" }),
+    ).toBeVisible();
+    await saveStudioSettings({ ...initial, mode: "demo", token: "" });
+    await waitFor(() =>
+      expect(menu.queryByRole("button", { name: "智能体装配" })).toBeNull(),
+    );
+    expect(menu.getByRole("button", { name: "智能工厂" })).toBeVisible();
+    await saveStudioSettings({ ...initial, mode: "live", token: "" });
+    expect(
+      await menu.findByRole("button", { name: "智能体装配" }),
+    ).toBeVisible();
+    expect(menu.queryByRole("button", { name: "Codex 工作" })).toBeNull();
+  });
+
+  it("checks for the local Codex program independently of login and reacts to installation changes", async () => {
+    const isCodexInstalled = vi
+      .fn()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValue(false);
+    const getCodexStatus = vi.fn().mockRejectedValue(new Error("需要登录"));
+    const commands = {
+      ...unavailableCommands,
+      isCodexInstalled,
+      getCodexStatus,
+    };
+    render(<App commands={commands} />);
+    const menu = mainMenu();
+    await waitFor(() => expect(isCodexInstalled).toHaveBeenCalledTimes(1));
+    expect(getCodexStatus).not.toHaveBeenCalled();
+    expect(menu.queryByRole("button", { name: "Codex 工作" })).toBeNull();
+    fireEvent(window, new Event("focus"));
+    expect(
+      await menu.findByRole("button", { name: "Codex 工作" }),
+    ).toBeVisible();
+    expect(getCodexStatus).not.toHaveBeenCalled();
+    fireEvent.click(menu.getByRole("button", { name: "设置" }));
+    const settings = within(
+      screen.getByRole("navigation", { name: "设置分类" }),
+    );
+    fireEvent.click(settings.getByRole("button", { name: "Codex 工作" }));
+    fireEvent.click(screen.getByRole("button", { name: "重新检测" }));
+    await waitFor(() =>
+      expect(menu.queryByRole("button", { name: "Codex 工作" })).toBeNull(),
+    );
+    expect(settings.getByRole("button", { name: "Codex 工作" })).toBeVisible();
   });
 
   it("uses a fixed workspace shell for the knowledge conversation", () => {

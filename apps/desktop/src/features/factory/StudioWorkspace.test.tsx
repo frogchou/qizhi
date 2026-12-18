@@ -3,6 +3,11 @@ import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { render } from "../../test/render";
 import { StudioWorkspace } from "./StudioWorkspace";
 import { StudioProjectFiles } from "./StudioProjectFiles";
+import {
+  studioChunkBytes,
+  uploadStudioBatch,
+  useStudioConnection,
+} from "./studio-client";
 import { AssemblyPage } from "./AssemblyPage";
 import { StudioSettingsSection } from "../settings/StudioSettingsSection";
 
@@ -20,6 +25,68 @@ beforeAll(() => {
     Reflect.deleteProperty(proto, "showModal");
     Reflect.deleteProperty(proto, "close");
   };
+});
+
+it("keeps every byte and the final offset when a batch crosses chunk boundaries", async () => {
+  const blocks: Uint8Array[] = [];
+  const uploads = new Set<string>();
+  const invoke = vi.fn(
+    async (
+      command: string,
+      bytes: Uint8Array,
+      { headers }: { headers: Record<string, string> },
+    ) => {
+      expect(command).toBe("assembly_import_workspace_zip");
+      expect(headers["x-studio-agent"]).toBe("writer");
+      expect(headers["x-studio-revision"]).toBe("6");
+      expect(headers["x-studio-offset"]).toBe(
+        String(blocks.length * studioChunkBytes),
+      );
+      uploads.add(headers["x-studio-upload"]);
+      blocks.push(bytes);
+      return headers["x-studio-final"] === "1" ? "complete" : "pending";
+    },
+  );
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  const raw = new Uint8Array(studioChunkBytes + 3).fill(0xfe);
+  const file = (name: string, data: Uint8Array) =>
+    ({
+      name,
+      size: data.length,
+      slice: (start: number, end: number) => ({
+        arrayBuffer: async () => data.slice(start, end).buffer,
+      }),
+    }) as unknown as File;
+  const text = new TextEncoder().encode("资料");
+  const result = await uploadStudioBatch("writer", 6, [
+    file("视频.zip", raw),
+    file("说明.md", text),
+  ]);
+  expect(result).toBe("complete");
+  expect(blocks).toHaveLength(2);
+  expect(uploads.size).toBe(1);
+  expect(invoke.mock.calls[0][2].headers["x-studio-final"]).toBe("0");
+  const expected = [
+    new TextEncoder().encode(
+      JSON.stringify({ kind: "zip", path: "视频.zip", size: raw.length }) +
+        "\n",
+    ),
+    raw,
+    new TextEncoder().encode(
+      JSON.stringify({ kind: "text", path: "说明.md", size: text.length }) +
+        "\n",
+    ),
+    text,
+  ];
+  const bytes = new Uint8Array(blocks[0].length + blocks[1].length);
+  bytes.set(blocks[0]);
+  bytes.set(blocks[1], blocks[0].length);
+  let offset = 0;
+  for (const piece of expected) {
+    expect(piece.every((byte, i) => bytes[offset + i] === byte)).toBe(true);
+    offset += piece.length;
+  }
+  expect(offset).toBe(bytes.length);
 });
 
 it("imports only selected project text, then reads its receipt and source snapshot", async () => {
@@ -104,7 +171,7 @@ it("imports only selected project text, then reads its receipt and source snapsh
   expect(await screen.findByText("source snapshot")).toBeVisible();
 });
 
-it("checks the ZIP limit on selection and keeps the file available after a rejected upload", async () => {
+it("accepts multiple ZIPs over the old limit, reads in chunks and keeps the selection after a rejected upload", async () => {
   const receipt = {
     agentId: "writer",
     revision: 1,
@@ -138,16 +205,21 @@ it("checks the ZIP limit on selection and keeps the file available after a rejec
   const read = vi.fn(async () => new Uint8Array([80, 75]).buffer);
   Object.defineProperty(file, "arrayBuffer", { value: read });
   Object.defineProperty(file, "size", { value: limit + 1, configurable: true });
-  fireEvent.change(chooser, { target: { files: [file] } });
-  await waitFor(() => expect(errors).toContain("ZIP 压缩包不能超过 50 MiB。"));
-  expect(screen.queryByText("确认上传")).toBeNull();
-  Object.defineProperty(file, "size", { value: limit });
-  fireEvent.change(chooser, { target: { files: [file] } });
+  const slice = vi.fn((start: number, end: number) => ({
+    arrayBuffer: async () => new ArrayBuffer(Math.min(end, file.size) - start),
+  }));
+  Object.defineProperty(file, "slice", { value: slice });
+  fireEvent.change(chooser, {
+    target: { files: [file, new File(["PK"], "补充.zip")] },
+  });
   expect(await screen.findByText("素材.ZIP")).toBeVisible();
+  expect(screen.getByText("补充.zip")).toBeVisible();
+  expect(screen.queryByText(/ZIP 最大/)).toBeNull();
   expect(read).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "确认上传" }));
   await waitFor(() => expect(errors).toContain("资料修订已变化"));
-  expect(read).toHaveBeenCalledOnce();
+  expect(read).not.toHaveBeenCalled();
+  expect(slice).toHaveBeenCalled();
   expect(screen.getByText("素材.ZIP")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "取消选择" }));
   expect(screen.queryByText("素材.ZIP")).toBeNull();
@@ -166,15 +238,20 @@ it("opens a configured assembly service without a factory connection and keeps i
   });
   vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
   const settings = vi.fn();
-  render(
-    <AssemblyPage
-      active
-      onSettings={vi.fn()}
-      onStudioSettings={settings}
-      onNewTask={vi.fn()}
-      onTask={vi.fn()}
-    />,
-  );
+  function ConnectedAssembly() {
+    const studio = useStudioConnection();
+    return (
+      <AssemblyPage
+        studio={studio}
+        active
+        onSettings={vi.fn()}
+        onStudioSettings={settings}
+        onNewTask={vi.fn()}
+        onTask={vi.fn()}
+      />
+    );
+  }
+  render(<ConnectedAssembly />);
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "装配平台拒绝访问。",
   );

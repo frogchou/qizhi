@@ -67,6 +67,12 @@ pub struct CodexInstallationStatus {
 pub struct CodexInstallationProbe;
 
 impl CodexInstallationProbe {
+    // The sidebar only needs to know if the configured launcher exists.
+    // Resolve the same path as spawn_configured without running any program.
+    pub(crate) fn is_installed(selected: Option<&str>) -> bool {
+        configured_invocation(selected).is_some()
+    }
+
     pub fn detect() -> CodexInstallationStatus {
         Self::detect_configured(None)
     }

@@ -2,11 +2,13 @@ import { ControlIcon } from "../../components/ControlIcon";
 import { useCallback, useEffect, useState } from "react";
 import {
   prepareProjectFiles,
+  studioFileSelection,
   type SkippedFile,
 } from "./assembly-project-files";
 import {
   importStudioWorkspaceZip,
-  maxStudioZipBytes,
+  studioChunkBytes,
+  uploadStudioBatch,
   studioRequest,
 } from "./studio-client";
 
@@ -26,7 +28,7 @@ type Workspace = {
   skipped: SkippedFile[];
 };
 type PendingFile = { path: string; content: string };
-type Selection = { zip: File } | { files: PendingFile[] };
+type Selection = { zip: File } | { files: PendingFile[] } | { batch: File[] };
 export type PendingUpload = { upload: () => Promise<number> };
 type Props = {
   agentId: string;
@@ -71,9 +73,11 @@ export function StudioProjectFiles({
   const [pending, setPending] = useState<Selection>();
   const pendingPaths =
     pending &&
-    ("zip" in pending
-      ? [pending.zip.name]
-      : pending.files.map((file) => file.path));
+    ("batch" in pending
+      ? pending.batch.map((file) => file.webkitRelativePath || file.name)
+      : "zip" in pending
+        ? [pending.zip.name]
+        : pending.files.map((file) => file.path));
   const [skipped, setSkipped] = useState<SkippedFile[]>([]);
   const [preview, setPreview] = useState<WorkspaceFile>();
 
@@ -104,17 +108,23 @@ export function StudioProjectFiles({
   const upload = useCallback(async () => {
     if (!workspace || !pending) throw Error("请重新选择资料。");
     const result =
-      "zip" in pending
-        ? await importStudioWorkspaceZip<Workspace>(
+      "batch" in pending
+        ? await uploadStudioBatch<Workspace>(
             agentId,
             workspace.revision,
-            pending.zip,
+            pending.batch,
           )
-        : await studioRequest<Workspace>({
-            operation: "importWorkspace",
-            id: agentId,
-            body: { revision: workspace.revision, files: pending.files },
-          });
+        : "zip" in pending
+          ? await importStudioWorkspaceZip<Workspace>(
+              agentId,
+              workspace.revision,
+              pending.zip,
+            )
+          : await studioRequest<Workspace>({
+              operation: "importWorkspace",
+              id: agentId,
+              body: { revision: workspace.revision, files: pending.files },
+            });
     setWorkspace(checked(result, agentId));
     setPending(undefined);
     setSkipped((old) => [...old, ...(result.skipped ?? [])]);
@@ -136,13 +146,20 @@ export function StudioProjectFiles({
     if (!files.length || !workspace) return;
     setPending(undefined);
     setSkipped([]);
-    const zip = files.find((file) => /\.zip$/i.test(file.name));
+    const zip = files.find(
+      (file) => !file.webkitRelativePath && /\.zip$/i.test(file.name),
+    );
+    if (
+      (zip && files.length > 1) ||
+      files.reduce((sum, file) => sum + file.size, 0) > studioChunkBytes
+    ) {
+      const result = await studioFileSelection(files);
+      if (result.files.length) setPending({ batch: result.files });
+      setSkipped(result.skipped);
+      return;
+    }
     if (zip) {
-      if (files.length !== 1 || zip.webkitRelativePath)
-        throw Error("请单独选择一个 ZIP 上传，再选择其他文件或文件夹。");
       if (zip.size === 0) throw Error("ZIP 是空文件，请重新选择。");
-      if (zip.size > maxStudioZipBytes)
-        throw Error("ZIP 压缩包不能超过 50 MiB。");
       setPending({ zip });
       return;
     }
@@ -162,7 +179,7 @@ export function StudioProjectFiles({
       aria-label="智能体参考资料"
     >
       <p>
-        选择 SKILL.md、文本文件夹或一个 ZIP。装配平台解压
+        选择 SKILL.md、文本文件夹或多个 ZIP。装配平台解压
         ZIP，保留脚本、图片等资料的原始内容和相对路径。
       </p>
       {error && <p role="alert">{error}</p>}
@@ -201,8 +218,7 @@ export function StudioProjectFiles({
               </label>
             </div>
             <small>
-              ZIP 最大 50 MiB；直接选择 UTF-8 文本时，每次最多 32 个，单个 64
-              KiB，合计 192 KiB。
+              可多选 ZIP 和 UTF-8 文本。大文件会自动分块上传，无需手动拆分。
             </small>
           </div>
           {!!skipped.length && (

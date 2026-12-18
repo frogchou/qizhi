@@ -11,7 +11,7 @@ Qizhi is a local-first workspace for Windows and macOS. Find the documents you c
 | [Build an agent](#agent-assembly) | A separate assembly server and its desktop key |
 | [Run the latest source](#build-from-source) | Node.js, pnpm, Rust and platform build tools |
 
-[Version 0.1.49](docs/releases/v0.1.49.md) fixes blank Codex approval cards and errors when allowing or declining a request. File access, network access and approvals follow your local Codex settings. See [Releases](https://github.com/frogchou/qizhi/releases) for installers and release notes. Check the [Tauri configuration](apps/desktop/src-tauri/tauri.conf.json) for the version in your source checkout.
+[Version 0.1.52](docs/releases/v0.1.52.md) renders Markdown tables in Codex replies, fixes opening and locating generated files on Windows, and supports chunked uploads in the independent assembly service. See [Releases](https://github.com/frogchou/qizhi/releases) for installers and release notes. Check the [Tauri configuration](apps/desktop/src-tauri/tauri.conf.json) for the version in your source checkout.
 
 ## Install and try it
 
@@ -31,7 +31,7 @@ Download a package from **Assets** on the [release page](https://github.com/frog
 - [Today and Past](apps/desktop/src/features/today/README_EN.md) group files by folder. **过去** shows the latest modification per file over the five complete local calendar days before today. Windows loads local records first and syncs the NTFS index in the background. Updates wait while you select files or expand directories. Use **快速查找** to search by name or path on supported systems.
 - The [material basket](apps/desktop/src/features/materials/README.md) holds local files and knowledge base items. Choose which snapshots to attach to a request, follow-up or Codex session. Removing a basket item leaves submitted copies intact.
 - In **设置 → 连接服务**, configure RAGFlow for [search, answers and citations](apps/desktop/src/features/knowledge/README_EN.md), or an OpenAI-compatible service for Markdown summaries. JEV evaluation is optional. Your factory token has its own knowledge permissions.
-- To use [local Codex sessions](apps/desktop/src/features/codex/README_EN.md), install and sign in to the [Codex CLI](https://developers.openai.com/codex/cli/) on your computer. Team work orders use the server runtime.
+- To use [local Codex sessions](apps/desktop/src/features/codex/README_EN.md), install and sign in to the [Codex CLI](https://developers.openai.com/codex/cli/) on your computer. The **Codex 工作** sidebar entry appears when Qizhi detects the CLI. After installation, use **设置 → Codex 工作 → 重新检测** to check again. Team work orders use the server runtime.
 
 ## Smart Factory
 
@@ -50,7 +50,7 @@ For shared work, open **事务**, choose personal, selected members or the entir
 
 After an administrator connects the [assembly service](https://github.com/frogchou/qizhi_agentsmaker#readme) to the factory, open **设置 → 装配平台**, enable **使用独立装配平台**, and enter the assembly server's base URL and desktop key (`STUDIO_API_KEY`). Click **测试装配连接** and **保存装配设置**. Keep the server-to-server integration key on the server.
 
-In **智能体装配**, describe the job, edit the draft and select authorized resources. You can upload a `SKILL.md`, a folder or a ZIP. Review generated files, download a version, try a sample and submit a candidate for factory approval. Remove secrets from inputs before uploading. The package can retain the original files.
+Saving the enabled setting adds **智能体装配** to the sidebar. Open it to describe the job, edit the draft and select authorized resources. You can upload a `SKILL.md`, a folder, or multiple ZIP archives and text files. Qizhi sends large uploads in chunks. Review generated files, download a version, try a sample and submit a candidate for factory approval. Remove secrets from inputs before uploading. The package can retain the original files.
 
 ## Build from source
 

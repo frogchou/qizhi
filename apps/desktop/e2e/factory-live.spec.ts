@@ -77,9 +77,8 @@ test("选择后直接发消息会先上传资料再使用新修订", async ({ pa
     archive,
     { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") },
   ]);
-  await expect(
-    page.getByText("请单独选择一个 ZIP 上传，再选择其他文件或文件夹。"),
-  ).toBeVisible();
+  await expect(studio.getByText(/待上传 2 个文件/)).toBeVisible();
+  await expect(studio.getByText("notes.txt", { exact: true })).toBeVisible();
   await chooser.setInputFiles(archive);
   await expect(studio.getByText(/待上传 1 个文件/)).toBeVisible();
   await studio
@@ -1025,12 +1024,24 @@ async function install(page: Page, personal: boolean) {
     });
   }, personal);
 }
-async function openStudio(page: Page) {
-  await page
-    .getByRole("navigation", { name: "主导航" })
-    .getByRole("button", { name: "智能体装配", exact: true })
-    .click();
-  return page.locator(".assembly-studio");
+async function openStudio(page: Page, draft = "") {
+  const menu = page.getByRole("navigation", { name: "主导航" });
+  const entry = menu.getByRole("button", { name: "智能体装配", exact: true });
+  const panel = page.locator(".assembly-studio");
+  if (await page.evaluate(() => window.factoryLiveFixture.studioConnected)) {
+    await entry.click();
+  } else {
+    // Factory-backed drafts remain accessible from an agent's upgrade action.
+    await expect(entry).toHaveCount(0);
+    await menu.getByRole("button", { name: "智能工厂", exact: true }).click();
+    await page.locator('[data-area="line"]').click();
+    const inspector = page.locator(".live-inspector");
+    await inspector.getByRole("tab", { name: "已上线" }).click();
+    await inspector.getByRole("button", { name: /审计助理/ }).click();
+    await inspector.getByRole("button", { name: "升级智能体" }).click();
+    await panel.getByLabel("智能体与版本").selectOption(draft);
+  }
+  return panel;
 }
 test.beforeEach(async ({ page }, info) => {
   await install(page, info.tags.includes("@user"));
@@ -1325,6 +1336,7 @@ test("运行时原生能力跨页保存，试跑和普通工单预览并下载�
 test("独立装配连接启用后仍可在智能工厂打开原有事务入口", async ({ page }) => {
   await page.evaluate(() => {
     window.factoryLiveFixture.studioConnected = true;
+    window.dispatchEvent(new Event("qizhi-assembly-connection-changed"));
   });
   const studio = await openStudio(page);
   await expect(
@@ -2542,7 +2554,11 @@ test("用指定生成版本和附件测试，答复后人工认可并按同一�
     .toBe("actual-artifact");
   await artifact.scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath("trial-delivery.png") });
-  await openStudio(page);
+  await openStudio(page, "quote-draft");
+  await panel.getByRole("tab", { name: "智能体测试" }).click();
+  await panel
+    .getByLabel("生成记录", { exact: true })
+    .selectOption("sealed-one");
   await panel.getByText("版本固定用例（离线检查）", { exact: true }).click();
   await expect(panel.getByText("生效日边界", { exact: false })).toBeVisible();
   await panel.getByText("测试工具回执", { exact: true }).click();
@@ -2574,7 +2590,11 @@ test("用指定生成版本和附件测试，答复后人工认可并按同一�
       ),
     )
     .toMatchObject({ decision: "accept", reviewId: "quote-review" });
-  await openStudio(page);
+  await openStudio(page, "quote-draft");
+  await panel.getByRole("tab", { name: "智能体测试" }).click();
+  await panel
+    .getByLabel("生成记录", { exact: true })
+    .selectOption("sealed-one");
   await panel.getByRole("button", { name: "刷新测试记录" }).click();
   await expect(panel.getByText(/工单第 1 轮已由人工验收通过/)).toBeVisible();
   await expect(
@@ -2917,7 +2937,7 @@ test("根据反馈优化保护无已发布候选的归档组装", async ({ page 
       "quote-draft",
     ),
   );
-  const studio = await openStudio(page);
+  const studio = await openStudio(page, "quote-draft");
   await studio.getByRole("tab", { name: "智能体测试" }).click();
   await studio.getByLabel("选择测试记录").selectOption("bound-run");
   await studio.getByRole("button", { name: "根据反馈优化" }).click();
@@ -3261,7 +3281,7 @@ test("处理连接设置后继续未发送的装配消息", async ({ page }) => 
     .getByRole("textbox", { name: "给装配助手的消息", exact: true })
     .fill("继续在原草稿编辑的业务规则");
   await panel.getByRole("button", { name: "连接设置" }).click();
-  await openStudio(page);
+  await openStudio(page, "quote-draft");
   await expect(
     panel.getByRole("textbox", { name: "给装配助手的消息", exact: true }),
   ).toHaveValue("继续在原草稿编辑的业务规则");

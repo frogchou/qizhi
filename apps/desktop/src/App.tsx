@@ -1,5 +1,5 @@
 import { FeedbackProvider, FeedbackScope } from "./components/FeedbackNotice";
-import { useState } from "react";
+import { useEffect, useReducer, useState } from "react";
 
 import "./App.css";
 import {
@@ -9,7 +9,10 @@ import {
 import { FactoryWorkspace } from "./features/factory/FactoryWorkspace";
 import { AssemblyPage } from "./features/factory/AssemblyPage";
 import type { UpgradeEntry } from "./features/factory/assembly-model";
-import type { StudioTarget } from "./features/factory/studio-client";
+import {
+  useStudioConnection,
+  type StudioTarget,
+} from "./features/factory/studio-client";
 import type { FactoryNavigationTarget } from "./features/factory/factory-model";
 import { AppSidebar, type AppRoute } from "./components/AppSidebar";
 import { SettingsPage } from "./features/settings/SettingsPage";
@@ -30,7 +33,33 @@ export type CodexNavigationTarget = {
   nonce: number;
 };
 
+function useCodexInstallation(commands: QizhiCommands) {
+  const [installed, setInstalled] = useState(false);
+  const [revision, recheck] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    window.addEventListener("focus", recheck);
+    return () => window.removeEventListener("focus", recheck);
+  }, []);
+  useEffect(() => {
+    let active = true;
+    void commands.isCodexInstalled?.().then(
+      (found) => {
+        if (active) setInstalled(found === true);
+      },
+      () => {
+        if (active) setInstalled(false);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [commands, revision]);
+  return { installed, recheck };
+}
+
 function App({ commands = unavailableCommands }: { commands?: QizhiCommands }) {
+  const studio = useStudioConnection();
+  const codex = useCodexInstallation(commands);
   const [basketOpen, setBasketOpen] = useState(false);
   const [route, setRoute] = useState<AppRoute>("factory");
   const [assemblyMounted, setAssemblyMounted] = useState(false);
@@ -91,6 +120,8 @@ function App({ commands = unavailableCommands }: { commands?: QizhiCommands }) {
             onNavigate={navigate}
             onOpenBasket={() => setBasketOpen(true)}
             showFileSearch={commands.desktopPlatform === "macos"}
+            showAssembly={studio.settings?.mode === "live"}
+            showCodex={codex.installed}
           />
           <div
             className={
@@ -129,6 +160,7 @@ function App({ commands = unavailableCommands }: { commands?: QizhiCommands }) {
                 <FeedbackScope active={route === "settings"}>
                   <SettingsPage
                     commands={commands}
+                    onRecheckCodex={codex.recheck}
                     initialCategory={settingsInitialCategory}
                   />
                 </FeedbackScope>
@@ -165,7 +197,8 @@ function App({ commands = unavailableCommands }: { commands?: QizhiCommands }) {
             {assemblyMounted && (
               <FeedbackScope active={route === "assembly"}>
                 <AssemblyPage
-                  key={assemblyEntry?.visit}
+                  visit={assemblyEntry?.visit}
+                  studio={studio}
                   active={route === "assembly"}
                   entry={assemblyEntry}
                   studioTarget={studioTarget}

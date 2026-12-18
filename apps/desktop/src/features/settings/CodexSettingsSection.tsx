@@ -11,8 +11,10 @@ import type {
 
 export function CodexSettingsSection({
   commands,
+  onRecheck,
 }: {
   commands: QizhiCommands;
+  onRecheck?: () => void;
 }) {
   const [status, setStatus] = useState<CodexRuntimeStatus | null>(null);
   const [executable, setExecutable] = useState<string | null>(null);
@@ -26,6 +28,7 @@ export function CodexSettingsSection({
   const [models, setModels] = useState<CodexModelOption[]>([]);
 
   async function refresh(force = false) {
+    if (force) onRecheck?.();
     if (!commands.getCodexStatus) return;
     try {
       const nextStatus =
@@ -70,6 +73,7 @@ export function CodexSettingsSection({
         : null;
       if (chooseFile && !selection) return;
       setExecutable(await commands.saveCodexExecutablePath(selection ?? null));
+      onRecheck?.();
       notify("Codex 程序设置已保存，重启栖知后生效。", "success");
     } catch (error) {
       notify(error instanceof Error ? error.message : String(error));

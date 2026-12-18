@@ -238,30 +238,36 @@ async fn request(
     path: &str,
     body: Option<Value>,
 ) -> Result<Value, String> {
+    let workspace = path
+        .split('?')
+        .next()
+        .is_some_and(|p| p.ends_with("/workspace"));
     let mut request = client
         .request(method, format!("{}{path}", auth.endpoint))
         .bearer_auth(auth.token)
         .header(header::ACCEPT, "application/json")
-        .timeout(Duration::from_secs(if path.ends_with("/generate") {
+        .timeout(Duration::from_secs(if workspace {
+            600
+        } else if path.ends_with("/generate") {
             120
         } else {
             30
         }));
     if let Some(body) = body {
         let bytes = serde_json::to_vec(&body).map_err(|_| INVALID)?;
-        if bytes.len() > 512 * 1024 {
+        if !workspace && bytes.len() > 512 * 1024 {
             return Err("装配请求超过大小限制。".into());
         }
         request = request
             .header(header::CONTENT_TYPE, "application/json")
             .body(bytes);
     }
-    studio_response(request, false).await
+    studio_response(request, workspace).await
 }
 
 async fn studio_response(
     request: reqwest::RequestBuilder,
-    workspace_zip: bool,
+    workspace: bool,
 ) -> Result<Value, String> {
     let mut response = request.send().await.map_err(|e| {
         if e.is_timeout() {
@@ -292,9 +298,12 @@ async fn studio_response(
             return Err(format!("{reason}（HTTP 409）"));
         }
         let reason = match status.as_u16() {
-            400 | 422 if workspace_zip => "请检查 ZIP 格式、文件路径和内容，使用普通未加密的 ZIP。",
-            413 if workspace_zip => "ZIP 或展开后的资料超过平台限制，请拆分后上传。",
-            409 if workspace_zip => "资料修订已变化，请刷新资料后重新上传。",
+            400 | 422 if workspace => {
+                "请检查资料的路径、重名、文本编码或 ZIP 格式，使用未加密的普通 ZIP。"
+            }
+            413 if workspace => "连接的装配服务或代理拒绝接收资料，请检查服务版本与代理设置。",
+            507 if workspace => "装配平台可用存储空间不足，请清理空间后重试。",
+            409 if workspace => "资料修订或上传进度已变化，请刷新资料后重新上传。",
             300..=399 => "请将装配平台连接设置为重定向后的最终地址。",
             401 | 403 => "装配平台拒绝访问，请检查专用密钥与操作权限。",
             404 => "装配平台未找到此资源或接口，请刷新并检查服务版本。",
@@ -306,6 +315,10 @@ async fn studio_response(
     }
     if status.as_u16() == 204 {
         return Ok(Value::Null);
+    }
+    if workspace {
+        let bytes = response.bytes().await.map_err(|_| WIRE)?;
+        return serde_json::from_slice(&bytes).map_err(|_| WIRE.into());
     }
     bounded_json(&mut response, super::MAX_JSON)
         .await
@@ -355,14 +368,9 @@ pub async fn assembly_request(
     request(&state.client, auth, method, &path, input.body).await
 }
 
-const MAX_WORKSPACE_ZIP: usize = 50 * 1024 * 1024;
-
 fn workspace_zip_path(agent_id: &str, revision: &str, bytes: usize) -> Result<String, String> {
-    if bytes > MAX_WORKSPACE_ZIP {
-        return Err("ZIP 压缩包不能超过 50 MiB。".into());
-    }
     let revision = revision.parse::<u64>().map_err(|_| INVALID)?;
-    if !route::valid_id(agent_id) || bytes == 0 {
+    if !route::valid_id(agent_id) || bytes == 0 || revision == 0 {
         return Err(INVALID.into());
     }
     Ok(format!(
@@ -376,12 +384,17 @@ async fn send_workspace_zip(
     path: &str,
     bytes: Vec<u8>,
 ) -> Result<Value, String> {
+    let content_type = if path.contains("/workspace-upload?") {
+        "application/octet-stream"
+    } else {
+        "application/zip"
+    };
     let request = client
         .post(format!("{}{path}", auth.endpoint))
         .bearer_auth(auth.token)
         .header(header::ACCEPT, "application/json")
-        .header(header::CONTENT_TYPE, "application/zip")
-        .timeout(Duration::from_secs(120))
+        .header(header::CONTENT_TYPE, content_type)
+        .timeout(Duration::from_secs(600))
         .body(bytes);
     studio_response(request, true).await
 }
@@ -401,11 +414,25 @@ pub async fn assembly_import_workspace_zip(
             .and_then(|value| value.to_str().ok())
             .ok_or(INVALID)
     };
-    let path = workspace_zip_path(
+    let mut path = workspace_zip_path(
         header("x-studio-agent")?,
         header("x-studio-revision")?,
         bytes.len(),
     )?;
+    if request.headers().contains_key("x-studio-upload") {
+        let upload = uuid::Uuid::parse_str(header("x-studio-upload")?).map_err(|_| INVALID)?;
+        let offset = header("x-studio-offset")?
+            .parse::<u64>()
+            .map_err(|_| INVALID)?;
+        let last = header("x-studio-final")?;
+        if !matches!(last, "0" | "1") {
+            return Err(INVALID.into());
+        }
+        path = format!(
+            "{}&upload={upload}&offset={offset}&final={last}",
+            path.replace("/workspace-zip?", "/workspace-upload?")
+        );
+    }
     let auth = state.assembly.for_live().map_err(|_| CONNECTION)?;
     send_workspace_zip(&state.client, auth, &path, bytes.to_vec()).await
 }
@@ -617,10 +644,10 @@ mod tests {
     }
 
     #[test]
-    fn workspace_zip_accepts_fifty_mib_and_posts_unchanged_binary_with_auth() {
+    fn workspace_zip_accepts_large_files_and_posts_unchanged_binary_with_auth() {
         use std::io::{BufRead, BufReader};
-        let path = workspace_zip_path("writer", "7", MAX_WORKSPACE_ZIP).unwrap();
-        assert!(workspace_zip_path("writer", "7", MAX_WORKSPACE_ZIP + 1).is_err());
+        let path = workspace_zip_path("writer", "7", 50 * 1024 * 1024 + 1).unwrap();
+        assert!(workspace_zip_path("writer", "7", usize::MAX).is_ok());
         assert!(workspace_zip_path("writer", "7", 0).is_err());
         assert!(workspace_zip_path("../writer", "7", 1).is_err());
         assert!(workspace_zip_path("writer", "7&extra", 1).is_err());

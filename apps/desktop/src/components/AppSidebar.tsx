@@ -67,11 +67,15 @@ export function AppSidebar({
   onNavigate,
   onOpenBasket,
   showFileSearch = false,
+  showAssembly = false,
+  showCodex = false,
 }: {
   active: AppRoute;
   onNavigate: (route: AppRoute) => void;
   onOpenBasket?: () => void;
   showFileSearch?: boolean;
+  showAssembly?: boolean;
+  showCodex?: boolean;
 }) {
   const basket = useMaterialBasket();
   const [version, setVersion] = useState(packageVersion);
@@ -91,7 +95,12 @@ export function AppSidebar({
       </div>
       <nav aria-label="主导航">
         {items
-          .filter((item) => showFileSearch || item.route !== "file-search")
+          .filter(({ route }) => {
+            if (route === "file-search") return showFileSearch;
+            if (route === "assembly") return showAssembly;
+            if (route === "codex") return showCodex;
+            return true;
+          })
           .map((item) => (
             <button
               key={item.route}

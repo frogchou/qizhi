@@ -383,6 +383,7 @@ export async function installIndependentStudio(
     await page.evaluate(() => {
       const browser = window as TestWindow;
       window.factoryLiveFixture.studioConnected = true;
+      window.dispatchEvent(new Event("qizhi-assembly-connection-changed"));
       const previous = browser.__TAURI_INTERNALS__.invoke;
       browser.__TAURI_INTERNALS__.invoke = (name, args) => {
         if (name === "assembly_export_package") return Promise.resolve(true);

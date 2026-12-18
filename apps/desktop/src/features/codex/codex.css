@@ -429,6 +429,45 @@
   padding: 12px;
   border-radius: 8px;
 }
+.codex-table-scroll {
+  max-width: 100%;
+  margin: 12px 0;
+  overflow-x: auto;
+  border: 1px solid #d7e5df;
+  border-radius: 8px;
+}
+.codex-table-scroll:focus-visible {
+  outline: 2px solid #176e5d;
+  outline-offset: 2px;
+}
+.codex-table-scroll table {
+  width: 100%;
+  border-spacing: 0;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.codex-table-scroll :is(th, td) {
+  min-width: 6.5em;
+  padding: 8px 12px;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.codex-table-scroll th {
+  background: #edf5f1;
+  color: #164c41;
+  font-weight: 600;
+}
+.codex-table-scroll td {
+  border-top: 1px solid #dfe9e4;
+}
+.codex-table-scroll :is(th, td) + :is(th, td) {
+  border-left: 1px solid #dfe9e4;
+}
+.codex-table-scroll code {
+  font-family: Consolas, "SFMono-Regular", monospace;
+  font-size: 0.94em;
+}
 .codex-process {
   border-top: 1px solid #e4ece8;
   margin-top: 14px;

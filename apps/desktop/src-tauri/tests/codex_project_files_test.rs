@@ -53,6 +53,37 @@ fn creates_an_isolated_layout_and_rejects_untrusted_project_ids_and_paths() {
     let _ = fs::remove_dir_all(root);
 }
 
+#[cfg(windows)]
+#[test]
+fn nested_artifact_paths_are_native_for_windows_open_and_reveal() {
+    let root = tempfile::tempdir().unwrap();
+    let project_id = "22f06750-d98f-4f11-94f7-237ff6c3e6a1";
+    let files = CodexProjectFiles::new(root.path().join("codex-projects"));
+    let workspace = files.create_layout(project_id).unwrap().workspace;
+    let directory = workspace.join("output").join("pdf");
+    fs::create_dir_all(&directory).unwrap();
+
+    for name in ["栖知项目介绍.pdf", "栖知 介绍,草稿 [2].pdf"] {
+        let expected = directory.join(name);
+        fs::write(&expected, b"fixture").unwrap();
+        fs::write(workspace.join(name), b"same name, different file").unwrap();
+        let stored = format!("output/pdf/{name}");
+        let resolved = files
+            .resolve_workspace_path(project_id, Path::new(&stored))
+            .unwrap();
+        // Canonicalization can restore the original case of the temp directory.
+        // Check the shell spelling separately from the file identity.
+        let shell_path = resolved.to_str().unwrap();
+        assert!(!shell_path.contains('/'), "{shell_path}");
+        assert!(!shell_path.starts_with(r"\\?\"), "{shell_path}");
+        assert_eq!(
+            resolved.canonicalize().unwrap(),
+            expected.canonicalize().unwrap()
+        );
+        assert_eq!(fs::read(resolved).unwrap(), b"fixture");
+    }
+}
+
 #[test]
 fn imports_text_and_ooxml_as_original_and_derived_snapshots() {
     let root = temporary_root("import");

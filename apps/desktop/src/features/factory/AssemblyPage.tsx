@@ -2,7 +2,7 @@ import { FeedbackNotice } from "../../components/FeedbackNotice";
 import { ControlIcon } from "../../components/ControlIcon";
 import { AssemblyWorkspace } from "./AssemblyWorkspace";
 import { StudioWorkspace } from "./StudioWorkspace";
-import { useStudioConnection, type StudioTarget } from "./studio-client";
+import type { useStudioConnection, StudioTarget } from "./studio-client";
 import { useFactoryMode } from "./factory-client";
 import { FactorySession } from "./FactorySession";
 import { useFactoryFeed } from "./factory-feed";
@@ -11,22 +11,24 @@ import type { TaskScope, UpgradeEntry } from "./assembly-model";
 
 type PageProps = {
   active: boolean;
+  visit?: number;
   onSettings: () => void;
   onTask: OpenTask;
   onNewTask: (scope: TaskScope) => void;
 };
 
 export function AssemblyPage({
+  studio,
   entry,
   studioTarget,
   onStudioSettings,
   ...props
 }: PageProps & {
+  studio: ReturnType<typeof useStudioConnection>;
   studioTarget?: StudioTarget;
   onStudioSettings: () => void;
   entry?: { endpoint: string; target: UpgradeEntry };
 }) {
-  const studio = useStudioConnection();
   if (studio.error || !studio.settings) {
     return props.active ? (
       <section className="fc assembly-studio">

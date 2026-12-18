@@ -67,6 +67,17 @@ fn fixture(name: &str) -> (PathBuf, Database, CodexProjectFiles) {
 }
 
 #[test]
+fn checking_for_a_local_installation_does_not_initialize_the_server_or_read_the_account() {
+    let (root, database, files) = fixture("installation");
+    let client = Arc::new(FakeClient::default());
+    let runtime = CodexRuntime::with_client(database, files, client.clone());
+    runtime.is_installed().expect("local installation check");
+    assert!(client.calls().is_empty());
+    drop(runtime);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn initializes_once_and_reports_the_reused_local_account_and_sandbox() {
     let (root, database, files) = fixture("status");
     let client = Arc::new(FakeClient::default());

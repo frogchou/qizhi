@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { CodexArtifact } from "../../lib/tauri";
 
@@ -117,12 +118,23 @@ export function CodexReply({
   const reply = useMemo(() => prepareReply(text), [text]);
   return (
     <ReactMarkdown
+      remarkPlugins={[remarkGfm]}
       urlTransform={(url, key) =>
         key === "href" && resolveArtifact(filePath(url, true), files)
           ? url
           : defaultUrlTransform(url)
       }
       components={{
+        table: ({ children }) => (
+          <div
+            className="codex-table-scroll"
+            role="region"
+            aria-label="回复表格"
+            tabIndex={0}
+          >
+            <table>{children}</table>
+          </div>
+        ),
         a: ({ href, children, title }) => {
           const index = href?.startsWith(citationPrefix)
             ? href.slice(citationPrefix.length)

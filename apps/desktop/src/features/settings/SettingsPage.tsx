@@ -16,6 +16,7 @@ import { ModelProviderSettingsSection } from "./ModelProviderSettingsSection";
 
 type SettingsPageProps = {
   commands: QizhiCommands;
+  onRecheckCodex?: () => void;
   initialCategory?: "factory" | "studio";
 };
 type ConnectionState = { available: boolean; message: string } | null;
@@ -81,7 +82,11 @@ function PathList({
   );
 }
 
-export function SettingsPage({ commands, initialCategory }: SettingsPageProps) {
+export function SettingsPage({
+  commands,
+  initialCategory,
+  onRecheckCodex,
+}: SettingsPageProps) {
   const isMac = commands.desktopPlatform === "macos";
   const [activeCategory, setActiveCategory] = useState<SettingsCategory>(
     initialCategory ?? "privacy",
@@ -829,7 +834,10 @@ export function SettingsPage({ commands, initialCategory }: SettingsPageProps) {
                 <p>管理本机 Codex 检测状态、默认模型和推理强度。</p>
               </div>
               <FeedbackScope active={activeCategory === "codex"}>
-                <CodexSettingsSection commands={commands} />
+                <CodexSettingsSection
+                  commands={commands}
+                  onRecheck={onRecheckCodex}
+                />
               </FeedbackScope>
             </section>
           </div>

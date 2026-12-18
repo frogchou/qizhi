@@ -1,6 +1,3 @@
-use crate::system::explorer::{FileAction, file_command};
-#[cfg(not(target_os = "macos"))]
-use std::process::{Command, Stdio};
 use std::{
     fs::File,
     io::Read,
@@ -55,6 +52,14 @@ pub struct ImportMaterialsInput {
     pub paths: Vec<String>,
     #[serde(default)]
     pub confirm_large_files: bool,
+}
+
+#[tauri::command]
+pub async fn is_codex_installed(state: State<'_, AppState>) -> Result<bool, String> {
+    let runtime = state.codex_runtime.clone();
+    tauri::async_runtime::spawn_blocking(move || runtime.is_installed().map_err(user_runtime_error))
+        .await
+        .map_err(|_| "无法检测本机 Codex 程序。".to_owned())?
 }
 
 #[tauri::command]
@@ -493,8 +498,7 @@ pub fn reveal_codex_material_source(
         .find(|material| material.id == material_id)
         .ok_or_else(|| "没有找到项目资料。".to_owned())?;
     let source = resolve_local_material_source(&state, &material)?;
-    let (program, arguments) = file_command(FileAction::Reveal, &source);
-    launch_hidden(program, &arguments)
+    reveal_file(&source)
 }
 
 #[tauri::command]
@@ -643,8 +647,8 @@ pub fn open_codex_artifact(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let path = artifact_path(&state, &project_id, &relative_path)?;
-    let (program, arguments) = file_command(FileAction::Open, &path);
-    launch_hidden(program, &arguments)
+    tauri_plugin_opener::open_path(&path, None::<&str>)
+        .map_err(|_| "无法用默认程序打开生成物。".to_owned())
 }
 
 #[tauri::command]
@@ -654,8 +658,7 @@ pub fn reveal_codex_artifact(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let path = artifact_path(&state, &project_id, &relative_path)?;
-    let (program, arguments) = file_command(FileAction::Reveal, &path);
-    launch_hidden(program, &arguments)
+    reveal_file(&path)
 }
 
 #[tauri::command]
@@ -1084,32 +1087,9 @@ fn artifact_path(
     Ok(path)
 }
 
-fn launch_hidden(program: &str, arguments: &[String]) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        use crate::system::explorer::{ProcessLauncher, SystemProcessLauncher};
-        SystemProcessLauncher
-            .launch(program, arguments)
-            .map_err(|_| "系统未能打开所选文件或位置。".to_owned())
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let mut command = Command::new(program);
-        command
-            .args(arguments)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x08000000);
-        }
-        command
-            .spawn()
-            .map(|_| ())
-            .map_err(|_| "无法打开生成物。".to_owned())
-    }
+fn reveal_file(path: &Path) -> Result<(), String> {
+    tauri_plugin_opener::reveal_item_in_dir(path)
+        .map_err(|_| "无法在所在文件夹中定位文件。".to_owned())
 }
 
 fn now_ms() -> i64 {

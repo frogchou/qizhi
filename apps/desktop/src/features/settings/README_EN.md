@@ -4,7 +4,7 @@
 
 This module manages scan/privacy rules, multiple model providers, JEV, RAGFlow, Codex preferences, and work-summary prompts.
 
-The settings page groups Scan & Privacy, Connected Services, Value Assessment, Work Summary, Codex Work, and Intelligent Factory in a secondary navigation. The active category is visible and every panel stays mounted so drafts survive category switches. Wide desktop windows use a left rail. Narrow windows use a horizontal category bar above the content.
+The settings page groups Scan & Privacy, Connected Services, Value Assessment, Work Summary, Codex Work, Smart Factory and Agent Assembly in a secondary navigation. Users can check for the local Codex CLI or enable independent assembly here even when the corresponding main menu entries are hidden. The active category is visible and every panel stays mounted so drafts survive category switches. Wide desktop windows use a left rail. Narrow windows use a horizontal category bar above the content.
 
 - `SettingsPage.tsx`: category navigation, draft state, connection tests, and scan-folder selection.
 - `SummarySettingsSection.tsx`: add/remove summary prompts and choose a default.

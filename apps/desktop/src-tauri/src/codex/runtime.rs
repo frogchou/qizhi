@@ -190,6 +190,11 @@ impl CodexRuntime {
         }
     }
 
+    pub fn is_installed(&self) -> Result<bool, CodexRuntimeError> {
+        let executable = self.configured_executable()?;
+        Ok(CodexInstallationProbe::is_installed(executable.as_deref()))
+    }
+
     pub fn status(&self) -> Result<CodexRuntimeStatus, CodexRuntimeError> {
         if let Some(status) = self
             .state

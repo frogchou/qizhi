@@ -154,7 +154,7 @@ function skipByName(path: string, file: File, studio = false) {
       privateName.test(name))
   )
     return "隐藏文件或可能含有凭据";
-  if (file.size > maxFileBytes) return "单个文件超过 64 KiB";
+  if (!studio && file.size > maxFileBytes) return "单个文件超过 64 KiB";
   if (
     binary.test(name) ||
     /^(?:audio|video|font)\//.test(file.type) ||
@@ -227,6 +227,37 @@ function containsCredentials(content: string, name: string) {
   return false;
 }
 
+export async function studioFileSelection(selection: File[]) {
+  const files: File[] = [];
+  const skipped: SkippedFile[] = [];
+  const seen = new Set<string>();
+  for (const file of selection) {
+    const path = file.webkitRelativePath || file.name;
+    const archive = /\.zip$/i.test(file.name) && !file.webkitRelativePath;
+    if (archive && !file.size) throw Error("ZIP 是空文件，请重新选择。");
+    let reason = archive ? undefined : skipByName(path, file, true);
+    if (
+      !archive &&
+      !reason &&
+      !/^\.env\./i.test(file.name) &&
+      !textExtension.test(file.name) &&
+      !textName.test(file.name) &&
+      !safeDotfile.test(file.name) &&
+      !file.type.startsWith("text/") &&
+      (file.name.includes(".") || (await file.slice(0, 2).text()) !== "#!")
+    )
+      reason = "未识别的文件类型";
+    if (reason) {
+      skipped.push({ path, reason });
+      continue;
+    }
+    if (seen.has(path)) throw Error("资料中有同名文件，请分开上传：" + path);
+    seen.add(path);
+    files.push(file);
+  }
+  return { files, skipped };
+}
+
 export async function prepareProjectFiles(
   selection: File[],
   existing: ProjectFile[],
@@ -243,7 +274,7 @@ export async function prepareProjectFiles(
   for (const file of selection) {
     const path = file.webkitRelativePath || file.name;
     let reason = skipByName(path, file, studio);
-    if (studio && !reason && files.some((f) => f.path === path))
+    if (studio && !reason && merged.has(path))
       throw Error("资料中有同名文件，请分开上传：" + path);
     if (!reason) {
       try {
@@ -279,14 +310,15 @@ export async function prepareProjectFiles(
       }
     }
     if (reason) skipped.push({ path, reason });
-    if (files.length > maxFiles || newBytes > maxInputBytes) break;
+    if (!studio && (files.length > maxFiles || newBytes > maxInputBytes)) break;
   }
   if (
-    files.length > maxFiles ||
-    merged.size > maxFiles ||
-    [...merged.values()].reduce((total, size) => total + size, 0) >
-      maxInputBytes ||
-    newBytes > maxInputBytes
+    !studio &&
+    (files.length > maxFiles ||
+      merged.size > maxFiles ||
+      [...merged.values()].reduce((total, size) => total + size, 0) >
+        maxInputBytes ||
+      newBytes > maxInputBytes)
   )
     throw Error(
       "项目资料最多 32 个文件，合计 192 KiB。请选择较小的子目录后重试。",

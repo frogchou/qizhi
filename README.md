@@ -11,7 +11,7 @@
 | 用 Skill 和样例制作智能体 | 独立装配服务地址及专用密钥 | [智能体装配](#智能体装配) |
 | 使用主分支最新功能、自己打包 | Node.js、pnpm、Rust 和系统构建工具 | [从源码运行和打包](#从源码运行和打包) |
 
-**版本选择**　[0.1.49](docs/releases/v0.1.49.md) 修复了 Codex 确认卡片空白、点击「允许一次」或「拒绝」时报错的问题。文件访问、网络和审批沿用本机 Codex 设置。请在 [Releases](https://github.com/frogchou/qizhi/releases) 查看各版安装包和更新说明。自行构建时，源码版本号见 [Tauri 配置](apps/desktop/src-tauri/tauri.conf.json)。
+**版本选择**　[0.1.52](docs/releases/v0.1.52.md) 支持在 Codex 回复中查看 Markdown 表格，修复 Windows 生成文件打开与定位问题，并支持装配资料分块上传。请在 [Releases](https://github.com/frogchou/qizhi/releases) 查看各版安装包和更新说明。自行构建时，源码版本号见 [Tauri 配置](apps/desktop/src-tauri/tauri.conf.json)。
 
 ## 安装与首次使用
 
@@ -30,7 +30,7 @@
 - **今日和过去**　「过去」汇总今天之前的五个完整自然日，显示每份文件在该区间最后一次修改的时间。Windows 优先显示本地记录，后台继续同步 NTFS 索引。勾选文件或展开目录时暂存更新，避免列表跳动。支持的设备还可用「快速查找」搜文件名或路径。[文件工作台](apps/desktop/src/features/today/README.md)
 - **资料筐**　收集本地文件、知识库原件或片段，在工单、补充资料或 Codex 会话中选择要发送的快照。移出资料筐不会撤回已提交的副本。[资料流转](apps/desktop/src/features/materials/README.md)
 - **知识库和总结**　在「设置 → 连接服务」配置 RAGFlow 后可检索、问答并查看引用。配置 OpenAI 兼容模型后可生成 Markdown 工作总结，按需启用 JEV 价值评估。桌面端直连的知识库与中台给 Token 授权的知识库分别配置。[知识库](apps/desktop/src/features/knowledge/README.md) · [设置](apps/desktop/src/features/settings/README.md)
-- **Codex 工作**　在本机安装并登录 [Codex CLI](https://developers.openai.com/codex/cli/)，用项目和会话处理选定资料，可将生成物上传回知识库。只使用团队工单时，规划与执行所需的运行时由中台管理员准备。[本机工作方式](apps/desktop/src/features/codex/README.md)
+- **Codex 工作**　在本机安装并登录 [Codex CLI](https://developers.openai.com/codex/cli/)，用项目和会话处理选定资料，可将生成物上传回知识库。检测到本机程序后，左侧会显示「Codex 工作」。安装后可在「设置 → Codex 工作」中点击「重新检测」。只使用团队工单时，规划与执行所需的运行时由中台管理员准备。[本机工作方式](apps/desktop/src/features/codex/README.md)
 
 ## 智能工厂
 
@@ -55,7 +55,7 @@
 
 管理员按[装配助手指南](https://github.com/frogchou/qizhi_agentsmaker#readme)部署服务并接通中台。用户在「设置 → 装配平台」勾选「使用独立装配平台」，填写装配服务根地址和**装配平台专用密钥**（`STUDIO_API_KEY`），依次点击「测试装配连接」和「保存装配设置」。中台个人 Token 用于智能工厂，装配服务访问中台的集成凭据仅供服务端使用。
 
-在「智能体装配」新建或继续一个项目。说明职责、编辑草稿、选择获准的中台能力，可上传 `SKILL.md`、文件夹或 ZIP。生成候选后查看文件结构、下载 ZIP 或使用样例试跑，再将指定版本提交中台审核。上传前移除密钥与私有配置，候选包会保留上传资料中的文件。
+勾选并保存后，左侧会出现「智能体装配」。在这里新建或继续一个项目，说明职责、编辑草稿、选择获准的中台能力。可以上传 `SKILL.md`、文件夹，也可多选 ZIP 和文本文件。大文件会自动分块上传。生成候选后查看文件结构、下载 ZIP 或使用样例试跑，再将指定版本提交中台审核。上传前移除密钥与私有配置，候选包会保留上传资料中的文件。
 
 ## 从源码运行和打包
 

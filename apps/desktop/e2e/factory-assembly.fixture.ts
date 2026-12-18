@@ -153,15 +153,17 @@ export async function installAssemblyFixture(page: Page) {
         body = args.body ?? {};
       if (
         cmd === "factory_request" &&
-        path === "/v1/factory/agents/audit-assistant/versions/0.9.0/upgrade"
+        (path === "/v1/factory/agents/audit-assistant/versions/0.9.0/upgrade" ||
+          path === "/v1/factory/agents/audit-assistant/versions/1.0.0/upgrade")
       ) {
         window.factoryLiveFixture.calls.push(args);
+        const current = path.endsWith("/1.0.0/upgrade");
         return {
           kind: "package",
           agentId: "audit-assistant",
-          version: "0.9.0",
+          version: current ? "1.0.0" : "0.9.0",
           nextVersion: "1.0.1",
-          displayName: "审计助理旧版",
+          displayName: current ? "审计助理" : "审计助理旧版",
           runtime: "codex",
           capabilities: [
             {

@@ -131,17 +131,7 @@ function mergeManual(edit: Edit, current: DraftSummary): Edit {
     },
   };
 }
-export function AssemblyWorkspace({
-  active,
-  endpoint,
-  revision,
-  connection,
-  entry,
-  onSettings,
-  onChange,
-  onTask,
-  onNewTask,
-}: {
+type WorkspaceProps = {
   active: boolean;
   endpoint: string;
   revision: number;
@@ -151,7 +141,30 @@ export function AssemblyWorkspace({
   onChange: () => void;
   onTask: OpenTask;
   onNewTask: (scope: TaskScope) => void;
-}) {
+};
+
+export function AssemblyWorkspace({
+  visit,
+  ...props
+}: WorkspaceProps & { visit?: number }) {
+  // Reopening an upgrade resets the editor, but trial inputs still belong to
+  // their draft and build for the lifetime of this factory connection.
+  const trialForms = useTrialInputs();
+  return <AssemblyEditor key={visit} {...props} trialForms={trialForms} />;
+}
+
+function AssemblyEditor({
+  active,
+  endpoint,
+  revision,
+  connection,
+  entry,
+  onSettings,
+  onChange,
+  onTask,
+  onNewTask,
+  trialForms,
+}: WorkspaceProps & { trialForms: ReturnType<typeof useTrialInputs> }) {
   const stale = connection !== "live";
   const storageKey = "qizhi.factory.assembly." + endpoint;
   const [id, setId] = useState(() =>
@@ -188,7 +201,6 @@ export function AssemblyWorkspace({
   const [caseChoices, setCaseChoices] = useState<Record<string, CaseSelection>>(
     {},
   );
-  const trialForms = useTrialInputs();
   const [focusedOptimization, setFocusedOptimization] =
     useState<FocusedOptimization | null>(null);
   const [registeredSource, setRegisteredSource] =

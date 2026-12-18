@@ -44,6 +44,7 @@ export interface QizhiCommands {
   removeFromBasket?(itemIds: string[]): Promise<void>;
   clearBasket?(): Promise<void>;
   attachBasketToCodex?(input: BasketAttachment): Promise<CodexHandoffResult>;
+  isCodexInstalled?(): Promise<boolean>;
   getCodexStatus?(): Promise<CodexRuntimeStatus>;
   refreshCodexStatus?(): Promise<CodexRuntimeStatus>;
   listCodexModels?(): Promise<CodexModelOption[]>;
@@ -863,6 +864,7 @@ export const tauriCommands: QizhiCommands = {
   searchLocalFiles: (input) => invoke("search_local_files", { input }),
   actOnSearchResult: (recordKey, action) =>
     invoke("act_on_search_result", { recordKey, action }),
+  isCodexInstalled: () => invoke("is_codex_installed"),
   getCodexStatus: () => invoke("get_codex_status"),
   refreshCodexStatus: () => invoke("refresh_codex_status"),
   listCodexModels: () => invoke("list_codex_models"),

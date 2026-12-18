@@ -2,11 +2,12 @@
 
 [中文](README.md) | [English](README_EN.md) | [功能模块](../README.md)
 
-该模块在栖知内提供接近 Codex 的项目与会话体验。它只面向本机已安装并登录 Codex CLI 的用户，复用本机登录状态，不要求在栖知中再次登录。
+栖知检测到本机 Codex CLI 后在主菜单显示「Codex 工作」。安装后切回栖知，或在「设置 → Codex 工作」点击「重新检测」。运行任务前请在本机 Codex 中登录，栖知会复用登录状态。
 
 - `CodexPage.tsx`：项目、会话、运行状态与整体编排。
 - `CodexConversation.tsx`：消息、过程事件、审批和中断。
-- `CodexContextPanel.tsx`：项目资料、来源状态和刷新。
+- `CodexReply.tsx` 渲染实时和历史回复中的 Markdown 表格及文件操作。
+- `CodexContextPanel.tsx` 展示项目资料、来源状态和生成物，支持打开文件及定位到所在目录。
 - `CodexPendingMaterials.tsx`：从今日或知识库发送来的待处理资料。
 - `CodexArtifactUploadDialog.tsx`：把生成物上传至 RAGFlow。
 - `CodexDestinationDialog.tsx`：选择目标项目和会话并确认资料快照。

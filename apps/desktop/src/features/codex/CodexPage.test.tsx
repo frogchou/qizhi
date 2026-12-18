@@ -99,6 +99,65 @@ describe("CodexPage", () => {
     expect(container.querySelector(".codex-page")).toHaveAttribute("hidden");
   });
 
+  it("opens and reveals the exact nested PDF from both the reply and the artifact list", async () => {
+    const client = commands();
+    const relativePath = "output/pdf/栖知项目介绍.pdf";
+    const path =
+      "C:\\Users\\test\\AppData\\Roaming\\com.qizhi.desktop\\codex-projects\\" +
+      project.id +
+      "\\workspace\\output\\pdf\\栖知项目介绍.pdf";
+    client.listCodexArtifacts = vi.fn().mockResolvedValue([
+      {
+        id: "artifact-1",
+        projectId: project.id,
+        relativePath,
+        sizeBytes: 247000,
+        state: "active",
+      },
+    ]);
+    client.openCodexArtifact = vi.fn().mockResolvedValue(undefined);
+    client.revealCodexArtifact = vi.fn().mockResolvedValue(undefined);
+    client.readCodexConversation = vi.fn().mockResolvedValue({
+      conversation,
+      turns: [
+        {
+          id: "turn-1",
+          conversationId: conversation.id,
+          codexTurnId: "turn-1",
+          userText: "生成项目介绍",
+          status: "completed",
+          startedAtUtcMs: 1,
+          completedAtUtcMs: 2,
+          errorSummary: null,
+          processItems: [],
+          messages: [
+            {
+              id: "reply",
+              turnId: "turn-1",
+              role: "assistant",
+              markdown:
+                ':codex-file-citation{path="' + path + '" purpose="output"}',
+              status: "completed",
+              createdAtUtcMs: 2,
+            },
+          ],
+        },
+      ],
+    } satisfies CodexConversationHistory);
+    render(<CodexPage commands={client} />);
+    for (const name of ["打开文件", "打开文件夹", "打开", "定位"]) {
+      fireEvent.click(await screen.findByRole("button", { name }));
+    }
+    for (const command of [
+      client.openCodexArtifact,
+      client.revealCodexArtifact,
+    ]) {
+      expect(command).toHaveBeenCalledTimes(2);
+      expect(command).toHaveBeenNthCalledWith(1, project.id, relativePath);
+      expect(command).toHaveBeenNthCalledWith(2, project.id, relativePath);
+    }
+  });
+
   it("sends on Enter and streams the Codex answer", async () => {
     const client = commands();
     let finishLoading!: (conversations: (typeof conversation)[]) => void;

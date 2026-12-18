@@ -87,6 +87,7 @@ pub fn run() {
             let _ = (window, event);
         })
         .invoke_handler(tauri::generate_handler![
+            commands::codex::is_codex_installed,
             commands::codex::get_codex_status,
             commands::codex::refresh_codex_status,
             commands::codex::list_codex_models,

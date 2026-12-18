@@ -126,7 +126,64 @@ export function studioRequest<T = unknown>(input: Request): Promise<T> {
   return invoke<T>("assembly_request", { input });
 }
 
-export const maxStudioZipBytes = 50 * 1024 * 1024;
+// A transport chunk is independent of the size or number of workspace files.
+export const studioChunkBytes = 4 * 1024 * 1024;
+
+export async function uploadStudioBatch<T>(
+  agentId: string,
+  revision: number,
+  files: File[],
+): Promise<T> {
+  const upload = crypto.randomUUID();
+  const block = new Uint8Array(studioChunkBytes);
+  let used = 0,
+    offset = 0;
+  async function send(last: boolean) {
+    const result = await invoke<T>(
+      "assembly_import_workspace_zip",
+      block.slice(0, used),
+      {
+        headers: {
+          "x-studio-agent": agentId,
+          "x-studio-revision": String(revision),
+          "x-studio-upload": upload,
+          "x-studio-offset": String(offset),
+          "x-studio-final": last ? "1" : "0",
+        },
+      },
+    );
+    offset += used;
+    used = 0;
+    return result;
+  }
+  async function append(data: Uint8Array) {
+    let start = 0;
+    while (start < data.length) {
+      if (used === block.length) await send(false);
+      const length = Math.min(block.length - used, data.length - start);
+      block.set(data.subarray(start, start + length), used);
+      used += length;
+      start += length;
+    }
+  }
+  for (const file of files) {
+    const path = file.webkitRelativePath || file.name;
+    const kind =
+      !file.webkitRelativePath && /\.zip$/i.test(file.name) ? "zip" : "text";
+    await append(
+      new TextEncoder().encode(
+        JSON.stringify({ kind, path, size: file.size }) + "\n",
+      ),
+    );
+    for (let i = 0; i < file.size; i += studioChunkBytes) {
+      const chunk = await file.slice(i, i + studioChunkBytes).arrayBuffer();
+      if (chunk.byteLength !== Math.min(studioChunkBytes, file.size - i))
+        throw Error("资料读取不完整，请重新选择文件。");
+      await append(new Uint8Array(chunk));
+    }
+  }
+  return send(true);
+}
 
 export async function importStudioWorkspaceZip<T>(
   agentId: string,

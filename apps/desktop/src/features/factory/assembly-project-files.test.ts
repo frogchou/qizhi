@@ -33,6 +33,17 @@ function stored(path: string, bytes = 1): ProjectFile {
 }
 
 describe("组装项目资料", () => {
+  it("独立装配不按文本数量、单文件或累计字节拦截上传", async () => {
+    const items = Array.from(
+      { length: 520 },
+      (_, i) =>
+        selected(`kit/${i}.md`, i < 3 ? "文".repeat(80000) : "正文").file,
+    );
+    const result = await prepareProjectFiles(items, [], true);
+    expect(result.skipped).toEqual([]);
+    expect(result.files).toHaveLength(520);
+    expect(result.files[0].content).toBe("文".repeat(80000));
+  });
   it("独立装配允许带密钥的配置", async () => {
     const config = selected("config.json", '{"api_key":"testing-value"}');
     expect(

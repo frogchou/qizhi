@@ -508,6 +508,10 @@ fn resolve_beneath(base: &Path, relative: &Path) -> Result<PathBuf, ProjectFileE
         if !canonical.starts_with(canonical_base) {
             return Err(ProjectFileError::UnsafePath);
         }
+        // Artifact records use "/" even on Windows. The shell rejects mixed
+        // separators and verbatim paths that work with filesystem APIs.
+        #[cfg(windows)]
+        return Ok(dunce::simplified(&canonical).to_path_buf());
     }
     Ok(joined)
 }
