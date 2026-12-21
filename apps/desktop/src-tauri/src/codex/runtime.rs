@@ -35,6 +35,7 @@ pub trait AppServerClient: Send + Sync {
 #[serde(rename_all = "camelCase")]
 pub struct CodexRuntimeStatus {
     pub installation: String,
+    pub launcher_path: Option<String>,
     pub version: Option<String>,
     pub account: String,
     pub sandbox: String,
@@ -220,6 +221,7 @@ impl CodexRuntime {
         let executable = self.configured_executable()?;
         let status = CodexRuntimeStatus {
             installation: "ready".to_owned(),
+            launcher_path: CodexInstallationProbe::launcher_path(executable.as_deref()),
             version: CodexInstallationProbe::detect_configured(executable.as_deref()).version,
             account: if account.get("account").is_some_and(|value| !value.is_null())
                 || account.get("requiresOpenaiAuth") == Some(&Value::Bool(false))
@@ -346,13 +348,13 @@ impl CodexRuntime {
     }
 
     fn configured_executable(&self) -> Result<Option<String>, CodexRuntimeError> {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         return self
             .database
             .codex()
             .executable_path()
             .map_err(|_| CodexRuntimeError::RequestFailed);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         Ok(None)
     }
 

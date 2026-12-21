@@ -67,6 +67,16 @@ pub struct CodexInstallationStatus {
 pub struct CodexInstallationProbe;
 
 impl CodexInstallationProbe {
+    pub(crate) fn launcher_path(selected: Option<&str>) -> Option<String> {
+        let (program, prefix) = configured_invocation(selected)?;
+        Some(
+            prefix
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| program.to_string_lossy().into_owned()),
+        )
+    }
+
     // The sidebar only needs to know if the configured launcher exists.
     // Resolve the same path as spawn_configured without running any program.
     pub(crate) fn is_installed(selected: Option<&str>) -> bool {
@@ -407,16 +417,7 @@ fn missing_installation() -> CodexInstallationStatus {
 }
 
 #[cfg(windows)]
-fn codex_invocation() -> Option<(std::path::PathBuf, Vec<String>)> {
-    let app_data = std::env::var_os("APPDATA").map(std::path::PathBuf::from)?;
-    let script = app_data.join("npm/node_modules/@openai/codex/bin/codex.js");
-    if script.is_file()
-        && let Some(node) = executable_on_path("node.exe")
-    {
-        return Some((node, vec![script.to_string_lossy().into_owned()]));
-    }
-    executable_on_path("codex.exe").map(|program| (program, Vec::new()))
-}
+mod windows;
 
 #[cfg(not(any(windows, target_os = "macos")))]
 fn codex_invocation() -> Option<(std::path::PathBuf, Vec<String>)> {
@@ -428,9 +429,13 @@ fn configured_invocation(selected: Option<&str>) -> Option<(std::path::PathBuf, 
     if let Some(path) = selected {
         return macos_executable(path.into()).map(|program| (program, Vec::new()));
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = selected;
-    codex_invocation()
+    #[cfg(windows)]
+    return windows::resolve(selected);
+    #[cfg(not(windows))]
+    {
+        let _ = selected;
+        codex_invocation()
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -483,7 +488,7 @@ fn configure_macos_child_path(command: &mut Command, executable: &Path) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn executable_on_path(name: &str) -> Option<std::path::PathBuf> {
     std::env::var_os("PATH").and_then(|paths| {
         std::env::split_paths(&paths)

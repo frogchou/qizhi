@@ -118,13 +118,13 @@ pub fn save_codex_preferences(
 
 #[tauri::command]
 pub fn get_codex_executable_path(state: State<'_, AppState>) -> Result<Option<String>, String> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     return state
         .database
         .codex()
         .executable_path()
         .map_err(|_| "无法读取 Codex 程序路径。".to_owned());
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = state;
         Ok(None)
@@ -136,11 +136,16 @@ pub fn save_codex_executable_path(
     path: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<Option<String>, String> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         let path = path
             .map(|path| {
-                crate::codex::macos_executable(PathBuf::from(path))
+                #[cfg(windows)]
+                let executable = crate::codex::CodexInstallationProbe::launcher_path(Some(&path))
+                    .map(|_| PathBuf::from(path));
+                #[cfg(target_os = "macos")]
+                let executable = crate::codex::macos_executable(PathBuf::from(path));
+                executable
                     .and_then(|path| path.to_str().map(str::to_owned))
                     .ok_or_else(|| "请选择可执行的 Codex 程序文件。".to_owned())
             })
@@ -152,7 +157,7 @@ pub fn save_codex_executable_path(
             .map_err(|_| "无法保存 Codex 程序路径。".to_owned())?;
         Ok(path)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = (path, state);
         Err("此平台使用系统中的 Codex 程序。".to_owned())
