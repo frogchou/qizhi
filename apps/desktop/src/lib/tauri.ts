@@ -271,6 +271,7 @@ export type ModelProviderTestInput = Pick<
 >;
 
 export type CodexRuntimeStatus = {
+  launcherPath?: string | null;
   installation: string;
   version: string | null;
   account: string;

@@ -34,7 +34,7 @@ pub struct CommitHandoffMaterialInput {
 }
 
 impl CodexRepository {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn executable_path(&self) -> Result<Option<String>, AppError> {
         self.database.with_connection(|connection| {
             connection.query_row(
@@ -45,7 +45,7 @@ impl CodexRepository {
         })
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn save_executable_path(&self, executable: Option<&str>) -> Result<(), AppError> {
         self.database.with_connection(|connection| {
             connection.execute(

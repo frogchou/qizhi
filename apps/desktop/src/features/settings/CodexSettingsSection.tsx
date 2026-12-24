@@ -18,7 +18,9 @@ export function CodexSettingsSection({
 }) {
   const [status, setStatus] = useState<CodexRuntimeStatus | null>(null);
   const [executable, setExecutable] = useState<string | null>(null);
-  const isMac = commands.desktopPlatform === "macos";
+  const canChooseProgram =
+    commands.desktopPlatform === "macos" ||
+    commands.desktopPlatform === "windows";
   const [preferences, setPreferences] = useState<CodexPreferences>({
     model: "",
     reasoningEffort: "medium",
@@ -57,7 +59,7 @@ export function CodexSettingsSection({
       .getCodexPreferences?.()
       .then(setPreferences)
       .catch(() => undefined);
-    if (isMac) {
+    if (canChooseProgram) {
       commands
         .getCodexExecutablePath?.()
         .then(setExecutable)
@@ -101,17 +103,16 @@ export function CodexSettingsSection({
 
   return (
     <article className="service-card codex-settings-card">
-      <div className="service-name">
-        <span className="service-icon" aria-hidden="true">
-          <ControlIcon name="terminal" size={18} />
-        </span>
-        <div>
-          <h3>Codex</h3>
-          <p>复用本机 Codex 的账号、网络、MCP、Skills 和插件。</p>
+      <div>
+        <div className="service-name">
+          <span className="service-icon" aria-hidden="true">
+            <ControlIcon name="terminal" size={18} />
+          </span>
+          <div>
+            <h3>Codex</h3>
+            <p>沿用本机 Codex 的账号和配置。</p>
+          </div>
         </div>
-      </div>
-      <div className="service-form codex-diagnostics">
-        <FeedbackNotice message={loadError} tone="error" />
         <div className="codex-status-grid">
           <span>
             本机程序
@@ -120,7 +121,10 @@ export function CodexSettingsSection({
             </strong>
           </span>
           <span>
-            版本<strong>{status?.version ?? "—"}</strong>
+            版本
+            <strong title={status?.version ?? undefined}>
+              {status?.version?.replace(/^codex-cli\s+/i, "") ?? "—"}
+            </strong>
           </span>
           <span>
             账号
@@ -141,27 +145,52 @@ export function CodexSettingsSection({
             </strong>
           </span>
         </div>
-        {isMac &&
+      </div>
+      <div className="service-form codex-diagnostics">
+        <FeedbackNotice message={loadError} tone="error" />
+        {canChooseProgram &&
         commands.pickCodexExecutable &&
         commands.saveCodexExecutablePath ? (
-          <div>
-            <p>Codex 程序 · {executable ?? "从本机自动查找"}</p>
+          <div className="codex-launcher">
+            <span>程序路径</span>
+            <details>
+              <summary>{executable ? "手动指定" : "自动查找"}</summary>
+              <div className="codex-path-info">
+                {executable && (
+                  <p>
+                    指定路径<code>{executable}</code>
+                  </p>
+                )}
+                {status?.launcherPath && (
+                  <p>
+                    检测路径<code>{status.launcherPath}</code>
+                  </p>
+                )}
+                {!executable && !status?.launcherPath && (
+                  <p>尚未检测到程序路径</p>
+                )}
+                {commands.desktopPlatform === "windows" && (
+                  <p>支持 codex.exe 和 npm 安装的 codex.cmd。</p>
+                )}
+                {executable && (
+                  <button
+                    type="button"
+                    className="button secondary"
+                    onClick={() => void changeExecutable(false)}
+                  >
+                    恢复自动查找
+                  </button>
+                )}
+              </div>
+            </details>
             <button
               type="button"
+              aria-label="选择 Codex 程序"
               className="button secondary"
               onClick={() => void changeExecutable(true)}
             >
-              选择 Codex 程序
+              选择程序
             </button>
-            {executable ? (
-              <button
-                type="button"
-                className="button secondary"
-                onClick={() => void changeExecutable(false)}
-              >
-                恢复自动查找
-              </button>
-            ) : null}
           </div>
         ) : null}
         <label>
